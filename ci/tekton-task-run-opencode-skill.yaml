@@ -1,0 +1,102 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  annotations:
+    kubectl.kubernetes.io/last-applied-configuration: '{"apiVersion":"tekton.dev/v1","kind":"Task","metadata":{"annotations":{},"name":"run-opencode-skill","namespace":"ci"},"spec":{"params":[{"name":"skill-type","type":"string"},{"name":"user-prompt","type":"string"},{"default":"","name":"model","type":"string"}],"steps":[{"env":[{"name":"GEMINI_API_KEY","valueFrom":{"secretKeyRef":{"key":"api-key","name":"gemini-api-key","optional":true}}},{"name":"OPENCODE_ZEN_API_KEY","valueFrom":{"secretKeyRef":{"key":"api-key","name":"opencode-zen-api-key","optional":true}}}],"image":"localhost:5000/opencode-runner-opencode:2","imagePullPolicy":"IfNotPresent","name":"opencode","script":"#!/usr/bin/env
+      bash\nset -euo pipefail\nREPO_DIR=\"$(workspaces.source.path)\"\nexport HOME=/tmp/opencode-home\nmkdir
+      -p \"$HOME/.config/opencode\"\ncp /etc/opencode/opencode.json \"$HOME/.config/opencode/opencode.json\"\nMODEL=\"$(params.model)\"\nUSER_PROMPT_FILE=/tmp/user-prompt.txt\nOPENCODE_LOG=/tmp/opencode.log\n\nif
+      [ -z \"$MODEL\" ]; then\n  if [ -n \"${GEMINI_API_KEY:-}\" ]; then\n    MODEL=\"gemini-openai/gemini-2.0-flash\"\n  else\n    MODEL=\"local-llama/gemma\"\n  fi\nfi\n\nprintf
+      ''Using model: %s\\n'' \"$MODEL\"\nprintf ''Repository dir: %s\\n'' \"$REPO_DIR\"\nprintf
+      ''Working directory before run: %s\\n'' \"$(pwd)\"\nprintf ''Git status before
+      run:\\n''\ngit -C \"$REPO_DIR\" status --short || true\n\ncat \u003e \"$USER_PROMPT_FILE\"
+      \u003c\u003c''EOF''\n$(params.user-prompt)\nEOF\n\nSKILL_FILE=\"$REPO_DIR/skills/$(params.skill-type).md\"\nif
+      [ ! -f \"$SKILL_FILE\" ]; then\n  echo \"Skill not found: $SKILL_FILE\" \u003e\u00262\n  exit
+      1\nfi\n\nPROMPT_FILE=/tmp/prompt.txt\n{\n  cat \"$SKILL_FILE\"\n  printf ''\\n\\nModify
+      the repository files directly to satisfy this request:\\n''\n  cat \"$USER_PROMPT_FILE\"\n  printf
+      ''\\n''\n  printf ''\\nConstraints:\\n''\n  printf -- ''- Work only inside this
+      repository.\\n''\n  printf -- ''- Keep changes minimal and complete.\\n''\n  printf
+      -- ''- Generate or modify source files only; do not build container images or
+      package artifacts in this step.\\n''\n  printf -- ''- Do not add deploy-time
+      commands that install application dependencies at container startup.\\n''\n  printf
+      -- ''- Update files directly instead of returning patches or JSON.\\n''\n  printf
+      -- ''- Finish only after the working tree contains the required code changes.\\n''\n}
+      \u003e \"$PROMPT_FILE\"\n\nprintf ''Running command: opencode run --dir %s --model
+      %s --dangerously-skip-permissions \u003cprompt:%s\u003e\\n'' \"$REPO_DIR\" \"$MODEL\"
+      \"$PROMPT_FILE\"\nset +e\nopencode run \\\n  --dir \"$REPO_DIR\" \\\n  --model
+      \"$MODEL\" \\\n  --dangerously-skip-permissions \\\n  \"$(cat \"$PROMPT_FILE\")\"
+      2\u003e\u00261 | tee \"$OPENCODE_LOG\"\nOPENCODE_EXIT=${PIPESTATUS[0]}\nset
+      -e\nprintf ''opencode exit code: %s\\n'' \"$OPENCODE_EXIT\"\nprintf ''Git status
+      after run:\\n''\ngit -C \"$REPO_DIR\" status --short || true\nif [ \"$OPENCODE_EXIT\"
+      -ne 0 ]; then\n  exit \"$OPENCODE_EXIT\"\nfi\n\nif [ -z \"$(git -C \"$REPO_DIR\"
+      status --porcelain)\" ]; then\n  echo \"No source changes produced by opencode\"
+      \u003e\u00262\n  exit 1\nfi\n","volumeMounts":[{"mountPath":"/etc/opencode","name":"opencode-config"}]}],"volumes":[{"configMap":{"name":"opencode-config"},"name":"opencode-config"}],"workspaces":[{"name":"source"}]}}
+
+      '
+  name: run-opencode-skill
+spec:
+  params:
+  - name: skill-type
+    type: string
+  - name: user-prompt
+    type: string
+  - default: ''
+    name: model
+    type: string
+  steps:
+  - computeResources: {}
+    env:
+    - name: GEMINI_API_KEY
+      valueFrom:
+        secretKeyRef:
+          key: api-key
+          name: gemini-api-key
+          optional: true
+    - name: OPENCODE_ZEN_API_KEY
+      valueFrom:
+        secretKeyRef:
+          key: api-key
+          name: opencode-zen-api-key
+          optional: true
+    image: localhost:5000/opencode-runner-opencode:2
+    imagePullPolicy: IfNotPresent
+    name: opencode
+    script: "#!/usr/bin/env bash\nset -euo pipefail\nREPO_DIR=\"$(workspaces.source.path)\"\
+      \nexport HOME=/tmp/opencode-home\nmkdir -p \"$HOME/.config/opencode\"\ncp /etc/opencode/opencode.json\
+      \ \"$HOME/.config/opencode/opencode.json\"\nMODEL=\"$(params.model)\"\nUSER_PROMPT_FILE=/tmp/user-prompt.txt\n\
+      OPENCODE_LOG=/tmp/opencode.log\n\nif [ -z \"$MODEL\" ]; then\n  if [ -n \"${GEMINI_API_KEY:-}\"\
+      \ ]; then\n    MODEL=\"gemini-openai/gemini-2.0-flash\"\n  else\n    MODEL=\"\
+      local-llama/gemma\"\n  fi\nfi\n\nprintf 'Using model: %s\\n' \"$MODEL\"\nprintf\
+      \ 'Repository dir: %s\\n' \"$REPO_DIR\"\nprintf 'Working directory before run:\
+      \ %s\\n' \"$(pwd)\"\nprintf 'Git status before run:\\n'\ngit -C \"$REPO_DIR\"\
+      \ status --short || true\n\ncat > \"$USER_PROMPT_FILE\" <<'EOF'\n$(params.user-prompt)\n\
+      EOF\n\nSKILL_FILE=\"$REPO_DIR/skills/$(params.skill-type).md\"\nif [ ! -f \"\
+      $SKILL_FILE\" ]; then\n  echo \"Skill not found: $SKILL_FILE\" >&2\n  exit 1\n\
+      fi\n\nPROMPT_FILE=/tmp/prompt.txt\n{\n  cat \"$SKILL_FILE\"\n  printf '\\n\\\
+      nModify the repository files directly to satisfy this request:\\n'\n  cat \"\
+      $USER_PROMPT_FILE\"\n  printf '\\n'\n  printf '\\nConstraints:\\n'\n  printf\
+      \ -- '- Work only inside this repository.\\n'\n  printf -- '- Keep changes minimal\
+      \ and complete.\\n'\n  printf -- '- Generate or modify source files only; do\
+      \ not build container images or package artifacts in this step.\\n'\n  printf\
+      \ -- '- Do not add deploy-time commands that install application dependencies\
+      \ at container startup.\\n'\n  printf -- '- Update files directly instead of\
+      \ returning patches or JSON.\\n'\n  printf -- '- Finish only after the working\
+      \ tree contains the required code changes.\\n'\n} > \"$PROMPT_FILE\"\n\nprintf\
+      \ 'Running command: opencode run --dir %s --model %s --dangerously-skip-permissions\
+      \ <prompt:%s>\\n' \"$REPO_DIR\" \"$MODEL\" \"$PROMPT_FILE\"\nset +e\nopencode\
+      \ run \\\n  --dir \"$REPO_DIR\" \\\n  --model \"$MODEL\" \\\n  --dangerously-skip-permissions\
+      \ \\\n  \"$(cat \"$PROMPT_FILE\")\" 2>&1 | tee \"$OPENCODE_LOG\"\nOPENCODE_EXIT=${PIPESTATUS[0]}\n\
+      set -e\nprintf 'opencode exit code: %s\\n' \"$OPENCODE_EXIT\"\nprintf 'Git status\
+      \ after run:\\n'\ngit -C \"$REPO_DIR\" status --short || true\nif [ \"$OPENCODE_EXIT\"\
+      \ -ne 0 ]; then\n  exit \"$OPENCODE_EXIT\"\nfi\n\nif [ -z \"$(git -C \"$REPO_DIR\"\
+      \ status --porcelain)\" ]; then\n  echo \"No source changes produced by opencode\"\
+      \ >&2\n  exit 1\nfi\n"
+    volumeMounts:
+    - mountPath: /etc/opencode
+      name: opencode-config
+  volumes:
+  - configMap:
+      name: opencode-config
+    name: opencode-config
+  workspaces:
+  - name: source
+

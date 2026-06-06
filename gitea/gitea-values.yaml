@@ -1,0 +1,43 @@
+image:
+  rootless: true
+
+ingress:
+  enabled: true
+  className: nginx
+  hosts:
+    - host: gitea.local
+      paths:
+        - path: /
+
+persistence:
+  enabled: true
+  size: 10Gi
+
+gitea:
+  admin:
+    username: admin
+    password: admin123456
+    email: admin@gitea.local
+    passwordMode: keepUpdated
+  config:
+    server:
+      ROOT_URL: http://gitea.local/
+      DOMAIN: gitea.local
+    database:
+      DB_TYPE: sqlite3
+
+valkey-cluster:
+  enabled: false
+
+valkey:
+  enabled: false
+
+postgresql-ha:
+  enabled: false
+
+postgresql:
+  enabled: false
+
+service:
+  http:
+    type: ClusterIP

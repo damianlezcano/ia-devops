@@ -1,0 +1,651 @@
+<!doctype html>
+<html lang="{{ current_lang }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ title }}</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: linear-gradient(180deg, #0f172a, #111827 30%, #020617);
+      --text: #e5eefb;
+      --muted: #94a3b8;
+      --panel: rgba(15, 23, 42, 0.8);
+      --panel-border: rgba(148, 163, 184, 0.18);
+      --card: rgba(2, 6, 23, 0.54);
+      --card-border: rgba(148, 163, 184, 0.16);
+      --input-bg: #0b1220;
+      --input-border: #334155;
+      --summary-bg: rgba(30, 41, 59, 0.6);
+      --history-bg: rgba(15, 23, 42, 0.55);
+      --hint-bg: rgba(30, 41, 59, 0.78);
+      --modal-bg: #0f172a;
+    }
+    body[data-theme="light"] {
+      color-scheme: light;
+      --bg: linear-gradient(180deg, #f8fafc, #e2e8f0 45%, #cbd5e1);
+      --text: #0f172a;
+      --muted: #475569;
+      --panel: rgba(255, 255, 255, 0.88);
+      --panel-border: rgba(148, 163, 184, 0.34);
+      --card: rgba(255, 255, 255, 0.9);
+      --card-border: rgba(148, 163, 184, 0.28);
+      --input-bg: #ffffff;
+      --input-border: #cbd5e1;
+      --summary-bg: rgba(241, 245, 249, 0.95);
+      --history-bg: rgba(248, 250, 252, 0.95);
+      --hint-bg: rgba(241, 245, 249, 0.95);
+      --modal-bg: #ffffff;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: Inter, Arial, sans-serif; background: var(--bg); color: var(--text); }
+    main { max-width: 1240px; margin: 0 auto; padding: 32px 20px 56px; }
+    h1, h2, h3, p { margin-top: 0; }
+    a { color: #93c5fd; text-decoration: none; }
+    code { word-break: break-word; }
+    .panel { background: var(--panel); border: 1px solid var(--panel-border); border-radius: 20px; padding: 24px; box-shadow: 0 24px 60px rgba(2, 6, 23, 0.18); backdrop-filter: blur(10px); }
+    .eyebrow { display: inline-block; padding: 6px 10px; border-radius: 999px; background: rgba(59, 130, 246, 0.18); color: #93c5fd; font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+    .topbar, .toolbar, .inline, .actions, .run-actions, .run-footer, .stack { display: flex; gap: 12px; flex-wrap: wrap; }
+    .topbar { justify-content: space-between; align-items: center; gap: 18px; margin-bottom: 24px; }
+    .hero { display: grid; gap: 22px; grid-template-columns: 1fr; margin-bottom: 28px; }
+    .topbar-main { display: grid; gap: 10px; }
+    .topbar-controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+    .compact-group { display: inline-flex; align-items: center; gap: 4px; padding: 4px; border-radius: 999px; background: rgba(15, 23, 42, 0.08); border: 1px solid var(--panel-border); }
+    .button-link.compact-link { min-width: 42px; padding: 8px 10px; border-radius: 999px; background: transparent; color: var(--muted); font-size: 12px; font-weight: 700; box-shadow: none; }
+    .button-link.compact-link:hover { background: rgba(59, 130, 246, 0.12); color: var(--text); }
+    .button-link.compact-link.active { background: linear-gradient(135deg, #2563eb, #7c3aed); color: white; box-shadow: 0 8px 18px rgba(37, 99, 235, 0.22); outline: 2px solid rgba(255, 255, 255, 0.22); outline-offset: 1px; }
+    .session-pill { display: inline-flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 999px; background: rgba(15, 23, 42, 0.08); border: 1px solid var(--panel-border); color: var(--muted); }
+    .muted { color: var(--muted); }
+    .small { font-size: 13px; }
+    .grid { display: grid; gap: 18px; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); }
+    .run { border: 1px solid var(--card-border); border-radius: 18px; padding: 20px; background: var(--card); }
+    .run h3 { margin-bottom: 8px; }
+    .section-title { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 16px; }
+    .button-link, button { border: 0; border-radius: 12px; padding: 12px 18px; background: linear-gradient(135deg, #2563eb, #7c3aed); color: white; font-weight: 700; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
+    .secondary { background: #1e293b; }
+    .ghost { background: rgba(37, 99, 235, 0.12); color: #bfdbfe; border: 1px solid rgba(96, 165, 250, 0.25); }
+    .open-button { background: linear-gradient(135deg, #14b8a6, #0ea5e9); box-shadow: 0 10px 26px rgba(14, 165, 233, 0.24); }
+    .link-chip { display: inline-flex; align-items: center; padding: 4px 10px; border-radius: 999px; background: rgba(59, 130, 246, 0.1); border: 1px solid rgba(59, 130, 246, 0.24); font-size: 12px; font-weight: 600; }
+    .meta-list { display: grid; gap: 8px; margin-top: 12px; }
+    .meta-list p { margin: 0; }
+    .status { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; margin-bottom: 10px; }
+    .current-stable { position: absolute; top: 18px; right: 18px; background: #f59e0b; color: #111827; font-size: 10px; padding: 2px 8px; border-radius: 4px; font-weight: 800; text-transform: uppercase; }
+    .run { position: relative; }
+    .Succeeded, .PreviewActive, .StableCurrent { background: rgba(34, 197, 94, 0.18); color: #86efac; }
+    .Failed { background: rgba(239, 68, 68, 0.18); color: #fca5a5; }
+    .Running, .Promoting { background: rgba(234, 179, 8, 0.18); color: #fde68a; }
+    .Running { background: rgba(234, 179, 8, 0.25); color: #fde68a; animation: pulse-build 1.5s ease-in-out infinite; }
+    .Cancelled, .Discarded, .StablePrevious, .StablePreviousStopped, .Shutdown { background: rgba(148, 163, 184, 0.18); color: #cbd5e1; }
+    @keyframes pulse-build { 0%,100% { opacity: 0.8; } 50% { opacity: 1; } }
+    .cta-create { background: linear-gradient(135deg, #f59e0b, #ef4444); box-shadow: 0 12px 30px rgba(239, 68, 68, 0.28); }
+    details.tech, details.failure { margin-top: 12px; padding: 12px 14px; border-radius: 12px; }
+    details.tech { background: var(--panel); border: 1px solid rgba(148, 163, 184, 0.14); }
+    details.failure { background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.18); }
+    details summary { cursor: pointer; }
+    .tech-body, .failure-body { margin-top: 10px; display: grid; gap: 8px; }
+    .failure-body { color: #fecaca; white-space: pre-wrap; word-break: break-word; }
+    .toolbar { align-items: end; margin-bottom: 18px; }
+    .toolbar label, .form-grid label { display: grid; gap: 6px; }
+    input, select, textarea { width: 100%; box-sizing: border-box; border: 1px solid var(--input-border); border-radius: 12px; padding: 12px 14px; background: var(--input-bg); color: var(--text); font: inherit; }
+    input[readonly], select:disabled, textarea:disabled { background: rgba(148, 163, 184, 0.12); color: var(--muted); border-color: rgba(148, 163, 184, 0.26); cursor: not-allowed; user-select: none; -webkit-user-select: none; pointer-events: none; }
+    textarea { min-height: 120px; resize: vertical; }
+    .summary-box { padding: 12px; border-radius: 12px; background: var(--summary-bg); white-space: pre-wrap; }
+    .history-list { display: grid; gap: 10px; }
+    .history-item { padding: 10px 12px; border-radius: 12px; background: var(--history-bg); border: 1px solid rgba(148, 163, 184, 0.12); }
+    .apps-row { display: flex; gap: 8px; margin-bottom: 18px; flex-wrap: wrap; }
+    .app-chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; border: 1px solid rgba(59, 130, 246, 0.24); background: rgba(59, 130, 246, 0.08); color: var(--text); cursor: pointer; font-size: 13px; white-space: nowrap; }
+    .app-chip.active { border-color: rgba(14, 165, 233, 0.65); background: rgba(14, 165, 233, 0.15); box-shadow: 0 0 0 2px rgba(14, 165, 233, 0.18); }
+    .app-chip-badge { display: inline-block; padding: 1px 6px; border-radius: 999px; font-size: 10px; font-weight: 700; }
+    .app-chip-badge.ok { background: rgba(34,197,94,.18); color: #86efac; }
+    .app-chip-badge.warn { background: rgba(234,179,8,.18); color: #fde68a; }
+    .app-chip-badge.off { background: rgba(148,163,184,.18); color: #cbd5e1; }
+    .app-chip-clear { background: transparent; border-color: rgba(148,163,184,.18); color: var(--muted); min-width: auto; }
+    footer { margin-top: 48px; padding: 18px 0; border-top: 1px solid var(--panel-border); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; font-size: 12px; color: var(--muted); }
+    .history-item-footer { display: flex; justify-content: flex-end; margin-top: 8px; }
+    .subtle-link { color: var(--muted); font-size: 12px; background: rgba(59, 130, 246, 0.08); border: 1px solid rgba(59, 130, 246, 0.18); padding: 6px 10px; border-radius: 999px; cursor: pointer; }
+    .subtle-link:hover { color: var(--text); background: rgba(59, 130, 246, 0.14); border-color: rgba(59, 130, 246, 0.28); }
+    .run-prompt { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+    .run-footer { margin-top: 14px; align-items: center; }
+    .run-footer form { margin: 0; }
+    .run-footer-spacer { flex: 1 1 auto; }
+    dialog { width: min(760px, calc(100vw - 24px)); border: 0; border-radius: 20px; padding: 0; background: transparent; }
+    dialog::backdrop { background: rgba(2, 6, 23, 0.72); }
+    .modal-card { background: var(--modal-bg); border: 1px solid rgba(148, 163, 184, 0.18); border-radius: 20px; padding: 24px; }
+    .modal-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
+    .modal-header button { padding: 8px 12px; }
+    .form-grid { display: grid; gap: 14px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .form-grid .full { grid-column: 1 / -1; }
+    .hint { margin-top: 12px; padding: 16px; border-radius: 16px; background: var(--hint-bg); }
+    .empty-state { padding: 16px; border-radius: 14px; background: var(--panel); color: var(--muted); }
+    @media (max-width: 900px) {
+      .hero, .form-grid { grid-template-columns: 1fr; }
+      .topbar { flex-direction: column; align-items: flex-start; }
+      .topbar-controls { justify-content: flex-start; }
+    }
+  </style>
+</head>
+<body data-theme="{{ current_theme }}">
+  <main>
+    <div class="topbar">
+      <div class="topbar-main">
+        <span class="eyebrow">{{ t('title') }}</span>
+        <div class="muted small">{{ t('signed_in_as') }} <strong>{{ user }}</strong> | {{ t('role') }} <strong>{{ t('role_' ~ user_role) }}</strong></div>
+      </div>
+      <div class="topbar-controls small">
+        <div class="compact-group" aria-label="Language">
+          <a href="#" onclick="setQuery('lang','es');return false" class="button-link compact-link{% if current_lang == 'es' %} active{% endif %}">ES</a>
+          <a href="#" onclick="setQuery('lang','en');return false" class="button-link compact-link{% if current_lang == 'en' %} active{% endif %}">EN</a>
+        </div>
+        <div class="compact-group" aria-label="Theme">
+          <a href="#" onclick="setQuery('theme','dark');return false" class="button-link compact-link{% if current_theme == 'dark' %} active{% endif %}">{{ t('theme_dark') }}</a>
+          <a href="#" onclick="setQuery('theme','light');return false" class="button-link compact-link{% if current_theme == 'light' %} active{% endif %}">{{ t('theme_light') }}</a>
+        </div>
+        <div class="session-pill">
+        {% if user_role == 'admin' %}
+        <button type="button" class="cta-create" onclick="openCreateModal()">{{ t('create_application') }}</button>
+        {% endif %}
+        <a class="button-link secondary" href="/logout">{{ t('logout') }}</a>
+        </div>
+      </div>
+    </div>
+
+    <section class="hero">
+      <div class="panel">
+        <h1>{{ t('title') }}</h1>
+        <p class="muted">{{ t('hero_intro') }}</p>
+        <div class="hint">{{ t('stable') }} URL: <code>http://&lt;app-name&gt;.{{ host_suffix }}</code><br>{{ t('preview') }} URL: <code>http://&lt;app-name&gt;-vYYYYMMDD-HHMMSS.{{ host_suffix }}</code></div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="section-title">
+        <h2>{{ t('recent_runs') }}</h2>
+      </div>
+      <div class="section-title small" style="margin-top:0; margin-bottom:8px;">
+        <strong>{{ t('available_apps') }}</strong>
+      </div>
+      <div class="apps-row">
+        {% for app in app_summaries %}
+        {% set running = app.state_counts.Running + app.state_counts.PreviewActive + app.state_counts.StableCurrent %}
+        <button type="button" class="app-chip{% if selected_app == app.name %} active{% endif %}" onclick="selectAppFilter('{{ app.name }}')" title="{{ app.name }} ({{ app.app_type }}){% if running > 0 %} - encendida{% else %} - apagada{% endif %}">
+          {% if running > 0 %}<span style="color:#22c55e;font-size:10px;">●</span>{% else %}<span style="color:#64748b;font-size:10px;">●</span>{% endif %}
+          <strong>{{ app.name }}</strong>
+        </button>
+        {% endfor %}
+        {% if selected_app %}<button type="button" class="app-chip app-chip-clear" onclick="clearFilters()">x {{ t('clear_filters') }}</button>{% endif %}
+      </div>
+      <div class="toolbar">
+        <label>
+          {{ t('filter_by_app') }}
+          <select id="run-filter" onchange="filterRuns()">
+            <option value="">{{ t('all_apps') }}</option>
+            {% for app in apps %}<option value="{{ app.name }}">{{ app.name }}</option>{% endfor %}
+          </select>
+        </label>
+        <label>
+          {{ t('filter_by_status') }}
+          <select id="status-filter" onchange="filterRuns()">
+            <option value="">{{ t('all_statuses') }}</option>
+            {% for option in status_options %}<option value="{{ option.value }}">{{ option.label }}</option>{% endfor %}
+          </select>
+        </label>
+      </div>
+      <div class="grid">
+        {% for run in runs %}
+        <article class="run" data-repo="{{ run.repo }}" data-status="{{ run.state_key }}">
+          {% if run.is_current_stable %}<span class="current-stable">{{ t('current_stable') }}</span>{% endif %}
+          <span class="status {{ run.status_class }}">{{ run.state_label }}</span>
+          <h3>{{ run.repo }}</h3>
+          <p class="muted">{{ t('operation_label') }}: <strong>{{ run.operation }}</strong></p>
+          <p class="muted">{{ t('owner') }}: <strong>{{ run.owner or t('unknown') }}</strong></p>
+          {% if run.created_label %}<p class="muted">{{ t('executed_at') }}: <strong>{{ run.created_label }}</strong></p>{% endif %}
+          {% if run.version %}<p class="muted">{{ t('version') }}: <code>{{ run.version }}</code></p>{% endif %}
+          {% if run.prompt_excerpt %}<p class="run-prompt">{{ run.prompt_excerpt }}</p>{% endif %}
+          <div class="run-actions">
+            {% if run.can_request_change %}<button type="button" class="ghost" onclick='openRequestModal({{ {"operation": "add_feature", "app": run.repo, "app_type": run.app_type, "base_ref": run.branch or "main", "interpreter": run.interpreter or selected_interpreter, "model": run.model or selected_model} | tojson }})'>{{ t('open_add_feature') }}</button>{% endif %}
+            {% if run.can_request_change %}<button type="button" class="ghost" onclick='openRequestModal({{ {"operation": "bug_fix", "app": run.repo, "app_type": run.app_type, "base_ref": run.branch or "main", "interpreter": run.interpreter or selected_interpreter, "model": run.model or selected_model} | tojson }})'>{{ t('open_bug_fix') }}</button>{% endif %}
+          </div>
+          {% if run.failure_summary %}
+          <details class="failure">
+            <summary>{{ t('failure_cause') }}: {{ run.failure_summary }}</summary>
+            {% if run.failure_message %}<div class="failure-body">{{ run.failure_message }}</div>{% endif %}
+          </details>
+          {% endif %}
+          <details class="tech">
+            <summary>{{ t('technical_details') }}</summary>
+            <div class="tech-body muted small">
+              <p>{{ t('repository_ref') }}: <a href="{{ run.repo_url }}" target="_blank"><code>{{ run.repo }}</code></a></p>
+              <p>{{ t('target') }}: <strong>{{ run.deploy_target }}</strong></p>
+              <p>{{ t('branch') }}: <code>{{ run.branch }}</code></p>
+              {% if run.base_revision or run.base_version %}<p>{{ t('based_on') }}: <code>{{ run.base_version or run.base_revision }}</code></p>{% endif %}
+              {% if run.created_tag %}<p>{{ t('tag') }}: <code>{{ run.created_tag }}</code></p>{% endif %}
+              {% if run.promoted_version %}<p>{{ t('promoted_from') }}: <code>{{ run.promoted_version }}</code></p>{% endif %}
+              {% if run.interpreter %}<p>{{ t('interpreter') }}: <strong>{{ run.interpreter }}</strong>{% if run.model %} | {{ t('model') }}: <code>{{ run.model }}</code>{% endif %}</p>{% endif %}
+              {% if run.pr_url %}<p>{{ t('pull_request') }}: <a href="{{ run.pr_url }}" target="_blank">{{ run.pr_url }}</a></p>{% endif %}
+              <p>{{ t('run_label') }}: <code>{{ run.name }}</code></p>
+              <p>{{ t('internal_url') }}: <code>{{ run.internal_service_url }}</code></p>
+              <p>{{ t('service_port') }}: <code>{{ run.service_port }}</code> | {{ t('container_port') }}: <code>{{ run.container_port }}</code></p>
+              {% if run.change_summary %}<div><strong>{{ t('change_summary') }}</strong><div class="summary-box">{{ run.change_summary }}</div></div>{% endif %}
+              {% if run.history %}
+              <div>
+                <strong>{{ t('change_history') }}</strong>
+                <div class="history-list">
+                  {% for item in run.history %}
+                  <div class="history-item">
+                    <div><strong>{{ item.operation }}</strong> · <code>{{ item.name }}</code> · {{ item.status }}</div>
+                    {% if item.created_label %}<div>{{ t('executed_at') }}: <strong>{{ item.created_label }}</strong></div>{% endif %}
+                    <div>{{ t('requested_by') }}: <strong>{{ item.owner or t('unknown') }}</strong></div>
+                    {% if item.description %}<div>{{ t('requested_description') }}: {{ item.description }}</div>{% endif %}
+                    {% if loop.first and item.name == run.name and run.can_undo_latest %}
+                    <div class="history-item-footer">
+                      <form method="post" action="/runs/{{ run.name }}/undo">
+                        <button type="submit" class="subtle-link">{{ t('undo_last_change') }}</button>
+                      </form>
+                    </div>
+                    {% endif %}
+                  </div>
+                  {% endfor %}
+                </div>
+              </div>
+              {% endif %}
+            </div>
+          </details>
+          <div class="run-footer">
+            {% if run.can_cancel %}
+            <form method="post" action="/runs/{{ run.name }}/cancel"><button type="submit" class="secondary">{{ t('cancel_run') }}</button></form>
+            {% endif %}
+            {% if run.can_retry %}
+            <form method="post" action="/runs/{{ run.name }}/retry"><button type="submit" class="secondary">{{ t('retry') }}</button></form>
+            {% endif %}
+            {% if run.can_cancel_promote %}
+            <form method="post" action="/runs/{{ run.promote_run_name }}/cancel-promote"><button type="submit" class="secondary">{{ t('cancel_promote') }}</button></form>
+            {% endif %}
+            {% if not run.is_current_stable %}
+              {% if run.can_rollback %}<form method="post" action="/runs/{{ run.name }}/rollback"><button type="submit" class="secondary">{{ t('rollback_to_version') }}</button></form>{% endif %}
+              {% if run.can_approve %}<form method="post" action="/runs/{{ run.name }}/approve"><button type="submit">{{ t('approve') }}</button></form>{% endif %}
+              {% if run.can_dismiss %}<form method="post" action="/runs/{{ run.name }}/dismiss"><button type="submit" class="secondary">{{ t('dismiss') }}</button></form>{% endif %}
+            {% endif %}
+            {% if run.can_shutdown %}<form method="post" action="/runs/{{ run.name }}/shutdown"><button type="submit" class="secondary">{{ t('shutdown_version') }}</button></form>{% endif %}
+            {% if run.can_start %}<form method="post" action="/runs/{{ run.name }}/start"><button type="submit" class="secondary">{{ t('start_version') }}</button></form>{% endif %}
+            {% if run.open_url %}<span class="run-footer-spacer"></span><a href="#" data-open-app="{{ run.repo }}" data-open-version="{{ run.version }}" data-open-stable="{{ run.is_current_stable | lower }}" class="button-link open-button open-app-link">{{ t('open_app') }}</a>{% endif %}
+          </div>
+        </article>
+        {% endfor %}
+      </div>
+    </section>
+  <footer>
+    <span id="resources-bar">Cargando recursos...</span>
+    <span>AI App Factory v2.0 · {{ host_suffix }}</span>
+  </footer>
+  </main>
+
+  {% if user_role == 'admin' %}
+  <dialog id="create-modal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>{{ t('create_application') }}</h3>
+        <button type="button" class="secondary" onclick="closeDialog('create-modal')">X</button>
+      </div>
+      <form method="post" action="/apps" enctype="multipart/form-data">
+        <input type="hidden" name="operation" value="create_app">
+        <input type="hidden" name="existing_app" value="">
+        <input type="hidden" name="base_ref" value="main">
+        <div class="form-grid">
+          <label>
+            {{ t('app_name') }}
+            <input name="app_name" required placeholder="orders-web">
+          </label>
+          <label>
+            {{ t('app_type') }}
+            <select name="app_type" id="create-app-type-input" onchange="syncPromptGuidance('create')">
+              <option value="web" {% if selected_app_type == 'web' %}selected{% endif %}>web</option>
+              <option value="microservice" {% if selected_app_type == 'microservice' %}selected{% endif %}>microservice</option>
+            </select>
+          </label>
+          <label class="full">
+            {{ t('description') }}
+            <textarea name="description" required placeholder="{{ t('description_placeholder') }}"></textarea>
+          </label>
+          <label class="full">
+            Adjuntar archivos
+            <input type="file" name="uploaded_files" multiple accept="*/*">
+          </label>
+          <details class="full tech">
+            <summary>{{ t('advanced_options') }}</summary>
+            <div class="form-grid" style="margin-top:14px;">
+              <label class="full">
+                {{ t('prompt') }}
+                <textarea name="prompt" id="create-prompt-input" data-guidance-target="create" placeholder="{{ t('prompt_placeholder') }}"></textarea>
+              </label>
+              <label>
+                {{ t('interpreter') }}
+                <select name="interpreter" id="create-interpreter-input" onchange="syncModelInput('create')">
+                  {% for item in console_options.interpreters %}<option value="{{ item.value }}" {% if selected_interpreter == item.value %}selected{% endif %}>{{ item.label }}</option>{% endfor %}
+                </select>
+              </label>
+              <label>
+                {{ t('model') }}
+                <select name="model" id="create-model-input"></select>
+              </label>
+            </div>
+          </details>
+        </div>
+        <div class="actions" style="margin-top:18px;">
+          <button type="submit">{{ t('run_pipeline') }}</button>
+          <button type="button" class="secondary" onclick="closeDialog('create-modal')">Cancelar</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+  {% endif %}
+
+  <dialog id="request-modal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>{{ t('new_request') }}</h3>
+        <button type="button" class="secondary" onclick="closeDialog('request-modal')">X</button>
+      </div>
+      <form method="post" action="/apps" enctype="multipart/form-data">
+        <input type="hidden" name="app_name" value="">
+        <input type="hidden" name="existing_app" id="request-existing-app-hidden" value="{{ selected_app }}">
+        <input type="hidden" name="base_ref" id="request-base-ref-hidden" value="{{ selected_base_ref }}">
+        <input type="hidden" name="operation" id="request-operation-hidden" value="{{ selected_operation }}">
+        <input type="hidden" name="app_type" id="request-app-type-hidden" value="{{ selected_app_type }}">
+        <input type="hidden" name="interpreter" id="request-interpreter-hidden" value="{{ selected_interpreter }}">
+        <input type="hidden" name="model" id="request-model-hidden" value="{{ selected_model }}">
+        <div class="form-grid">
+          <label>
+            {{ t('operation') }}
+            <select id="request-operation-input" disabled>
+              <option value="add_feature" {% if selected_operation == 'add_feature' %}selected{% endif %}>add_feature</option>
+              <option value="bug_fix" {% if selected_operation == 'bug_fix' %}selected{% endif %}>bug_fix</option>
+            </select>
+          </label>
+          <label>
+            {{ t('existing_app') }}
+            <select id="request-app-input" disabled>
+              <option value=""></option>
+              {% for app in apps %}<option value="{{ app.name }}" {% if selected_app == app.name %}selected{% endif %}>{{ app.name }}</option>{% endfor %}
+            </select>
+          </label>
+          <label>
+            {{ t('app_type') }}
+            <input id="request-app-type-input" value="{{ selected_app_type }}" readonly>
+          </label>
+          <label>
+            {{ t('base_ref') }}
+            <select id="request-base-ref-input" disabled></select>
+          </label>
+          <label class="full">
+            {{ t('description') }}
+            <textarea name="description" required placeholder="{{ t('description_placeholder') }}"></textarea>
+          </label>
+          <label class="full">
+            Adjuntar archivos
+            <input type="file" name="uploaded_files" multiple accept="*/*">
+          </label>
+          <details class="full tech">
+            <summary>{{ t('advanced_options') }}</summary>
+            <div class="form-grid" style="margin-top:14px;">
+              <label class="full">
+                {{ t('prompt') }}
+                <textarea name="prompt" id="request-prompt-input" data-guidance-target="request" placeholder="{{ t('prompt_placeholder') }}"></textarea>
+              </label>
+              <label>
+                {{ t('interpreter') }}
+                <select id="request-interpreter-input" onchange="syncModelInput('request')">
+                  {% for item in console_options.interpreters %}<option value="{{ item.value }}" {% if selected_interpreter == item.value %}selected{% endif %}>{{ item.label }}</option>{% endfor %}
+                </select>
+              </label>
+              <label>
+                {{ t('model') }}
+                <select id="request-model-input" onchange="syncModelInput('request', true)"></select>
+              </label>
+            </div>
+          </details>
+        </div>
+        <div class="actions" style="margin-top:18px;">
+          <button type="submit">{{ t('run_pipeline') }}</button>
+          <button type="button" class="secondary" onclick="closeDialog('request-modal')">Cancelar</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <script>
+    const CONSOLE_OPTIONS = {{ console_options_json | safe }};
+    const BRANCH_OPTIONS = {{ branch_options_json | safe }};
+    const APPS = {{ apps | tojson }};
+    const SELECTED_APP = {{ selected_app | tojson }};
+    const SELECTED_OPERATION = {{ selected_operation | tojson }};
+    const SELECTED_BASE_REF = {{ selected_base_ref | tojson }};
+    const SELECTED_INTERPRETER = {{ selected_interpreter | tojson }};
+    const SELECTED_MODEL = {{ selected_model | tojson }};
+    const SELECTED_APP_TYPE = {{ selected_app_type | tojson }};
+    let REQUEST_CONTEXT = {};
+    let REQUEST_SELECTION = { interpreter: SELECTED_INTERPRETER, model: SELECTED_MODEL };
+    let REQUEST_SELECTION_DIRTY = false;
+
+    function closeDialog(id) {
+      document.getElementById(id).close();
+    }
+
+    function setQuery(key, value) {
+      const url = new URL(window.location);
+      url.searchParams.set(key, value);
+      window.location.href = url.toString();
+    }
+
+    function openCreateModal() {
+      const promptInput = document.getElementById('create-prompt-input');
+      if (promptInput) {
+        promptInput.value = '';
+        promptInput.dataset.currentGuidance = '';
+      }
+      syncPromptGuidance('create');
+      document.getElementById('create-modal').showModal();
+      syncModelInput('create');
+    }
+
+    function openRequestModal(context) {
+      const appInput = document.getElementById('request-app-input');
+      const existingAppHidden = document.getElementById('request-existing-app-hidden');
+      const operationInput = document.getElementById('request-operation-input');
+      const baseRefInput = document.getElementById('request-base-ref-input');
+      const baseRefHidden = document.getElementById('request-base-ref-hidden');
+      const interpreterInput = document.getElementById('request-interpreter-input');
+      const modelHidden = document.getElementById('request-model-hidden');
+      const appTypeInput = document.getElementById('request-app-type-input');
+      const promptInput = document.getElementById('request-prompt-input');
+      REQUEST_CONTEXT = context || {};
+      if (context.app) {
+        appInput.value = context.app;
+        existingAppHidden.value = context.app;
+      }
+      if (context.operation) operationInput.value = context.operation;
+      if (context.base_ref) {
+        baseRefHidden.value = context.base_ref;
+        baseRefInput.value = context.base_ref;
+      }
+      const preferredInterpreter = REQUEST_SELECTION_DIRTY
+        ? REQUEST_SELECTION.interpreter
+        : (context.interpreter || SELECTED_INTERPRETER);
+      const preferredModel = REQUEST_SELECTION_DIRTY
+        ? REQUEST_SELECTION.model
+        : (context.model || SELECTED_MODEL);
+      interpreterInput.value = preferredInterpreter;
+      modelHidden.value = preferredModel;
+      if (context.app_type) appTypeInput.value = context.app_type;
+      document.getElementById('request-operation-hidden').value = operationInput.value;
+      document.getElementById('request-app-type-hidden').value = appTypeInput.value;
+      document.getElementById('request-interpreter-hidden').value = interpreterInput.value;
+      if (promptInput) {
+        promptInput.value = '';
+        promptInput.dataset.currentGuidance = '';
+      }
+      syncRequestAppContext();
+      syncPromptGuidance('request');
+      syncModelInput('request');
+      document.getElementById('request-modal').showModal();
+    }
+
+    function syncRequestAppContext() {
+      const appName = document.getElementById('request-app-input').value;
+      const app = APPS.find((item) => item.name === appName);
+      document.getElementById('request-existing-app-hidden').value = appName;
+      document.getElementById('request-app-type-input').value = app ? app.app_type : '';
+      document.getElementById('request-app-type-hidden').value = app ? app.app_type : '';
+      const baseRefInput = document.getElementById('request-base-ref-input');
+      const previous = REQUEST_CONTEXT.base_ref || document.getElementById('request-base-ref-hidden').value || SELECTED_BASE_REF || 'main';
+      baseRefInput.innerHTML = '';
+      ['main', ...(BRANCH_OPTIONS[appName] || []).map((item) => item.value)].forEach((value) => {
+        const option = document.createElement('option');
+        option.value = value;
+        option.textContent = value;
+        baseRefInput.appendChild(option);
+      });
+      baseRefInput.value = [...baseRefInput.options].some((option) => option.value === previous) ? previous : 'main';
+      document.getElementById('request-base-ref-hidden').value = baseRefInput.value;
+      document.getElementById('request-operation-hidden').value = document.getElementById('request-operation-input').value;
+      syncPromptGuidance('request');
+    }
+
+    function guidanceForContext(operation, appType) {
+      const operationGuidance = CONSOLE_OPTIONS.operationTypeGuidance?.[operation]?.[appType] || '';
+      const appTypeGuidance = CONSOLE_OPTIONS.appTypeGuidance?.[appType] || '';
+      return [operationGuidance, appTypeGuidance].filter(Boolean).join('\n');
+    }
+
+    function syncPromptGuidance(prefix) {
+      const promptInput = document.getElementById(`${prefix}-prompt-input`);
+      if (!promptInput) return;
+      const appTypeInput = document.getElementById(`${prefix}-app-type-input`) || document.getElementById('request-app-type-input');
+      const operation = prefix === 'create'
+        ? 'create_app'
+        : (document.getElementById('request-operation-input')?.value || document.getElementById('request-operation-hidden')?.value || 'add_feature');
+      const guidance = guidanceForContext(operation, appTypeInput?.value || 'web');
+      const previousGuidance = promptInput.dataset.currentGuidance || '';
+      const currentValue = promptInput.value.trim();
+      if (!currentValue || currentValue === previousGuidance) {
+        promptInput.value = guidance;
+      }
+      promptInput.dataset.currentGuidance = guidance;
+    }
+
+    function syncModelInput(prefix, keepCurrent = false) {
+      const interpreter = document.getElementById(`${prefix}-interpreter-input`).value;
+      const modelInput = document.getElementById(`${prefix}-model-input`);
+      const previous = keepCurrent
+        ? modelInput.value
+        : (prefix === 'request' ? document.getElementById('request-model-hidden').value : modelInput.value);
+      modelInput.innerHTML = '';
+      (CONSOLE_OPTIONS.models[interpreter] || []).forEach((item) => {
+        const option = document.createElement('option');
+        option.value = item.value;
+        option.textContent = item.label || item.value;
+        modelInput.appendChild(option);
+      });
+      modelInput.value = (CONSOLE_OPTIONS.models[interpreter] || []).some((item) => item.value === previous)
+        ? previous
+        : ((CONSOLE_OPTIONS.models[interpreter] || [])[0]?.value || '');
+      if (prefix === 'request') {
+        document.getElementById('request-interpreter-hidden').value = interpreter;
+        document.getElementById('request-model-hidden').value = modelInput.value;
+        REQUEST_SELECTION = { interpreter, model: modelInput.value };
+        REQUEST_SELECTION_DIRTY = true;
+      }
+    }
+
+    function filterRuns() {
+      const selectedRepo = document.getElementById('run-filter').value;
+      const selectedStatus = document.getElementById('status-filter').value;
+      document.querySelectorAll('.run[data-repo]').forEach((run) => {
+        const repoMatches = !selectedRepo || run.dataset.repo === selectedRepo;
+        const statusMatches = !selectedStatus || run.dataset.status === selectedStatus;
+        run.style.display = repoMatches && statusMatches ? '' : 'none';
+      });
+      document.querySelectorAll('[data-app-chip]').forEach((chip) => {
+        chip.classList.toggle('active', !!selectedRepo && chip.dataset.appChip === selectedRepo);
+      });
+      const url = new URL(window.location);
+      if (selectedRepo) url.searchParams.set('app', selectedRepo); else url.searchParams.delete('app');
+      if (selectedStatus) url.searchParams.set('status', selectedStatus); else url.searchParams.delete('status');
+      window.history.replaceState({}, '', url);
+    }
+
+    function selectAppFilter(appName) {
+      document.getElementById('run-filter').value = appName;
+      filterRuns();
+    }
+
+    function clearFilters() {
+      document.getElementById('run-filter').value = '';
+      document.getElementById('status-filter').value = '';
+      filterRuns();
+    }
+
+    // Restore filters from query params on load
+    (function() {
+      const params = new URLSearchParams(window.location.search);
+      const app = params.get('app');
+      const status = params.get('status');
+      if (app) document.getElementById('run-filter').value = app;
+      if (status) document.getElementById('status-filter').value = status;
+    })();
+
+    async function loadClusterStatus() {
+      const bar = document.getElementById('resources-bar');
+      if (!bar) return;
+      try {
+        const resp = await fetch('/api/cluster-status');
+        const json = await resp.json();
+        if (!json.ok || !json.data) return;
+        const d = json.data;
+        let html = '';
+        for (const node of (d.nodes || [])) {
+          const cpuPct = node.cpu_usage_pct || 0;
+          const memPct = node.memory_usage_pct || 0;
+          const cpuColor = cpuPct > 80 ? '#ef4444' : cpuPct > 60 ? '#f59e0b' : '#22c55e';
+          const memColor = memPct > 80 ? '#ef4444' : memPct > 60 ? '#f59e0b' : '#22c55e';
+          html += ' CPU <span style="color:' + cpuColor + ';font-weight:700;">' + cpuPct + '%</span> &nbsp; RAM <span style="color:' + memColor + ';font-weight:700;">' + memPct + '%</span>';
+          if (node.disk_pressure) html += ' <span style="color:#ef4444;">DISCO CRITICO</span>';
+        }
+        bar.innerHTML = html || '';
+      } catch (e) {
+        bar.innerHTML = '';
+      }
+    }
+    loadClusterStatus();
+    setInterval(loadClusterStatus, 15000);
+
+    const BASE_DOMAIN = window.BASE_DOMAIN || '{{ base_domain }}';
+    const IS_VPS = window.IS_VPS !== undefined ? window.IS_VPS : {{ 'true' if is_vps else 'false' }};
+    document.querySelectorAll('.open-app-link').forEach(link => {
+      const app = link.dataset.openApp;
+      const version = link.dataset.openVersion;
+      const isStable = link.dataset.openStable === 'true';
+      if (IS_VPS) {
+        const slug = (isStable || !version) ? app : app + '-' + version;
+        link.href = 'http://' + BASE_DOMAIN + '/' + slug + '/';
+      } else if (isStable || !version) {
+        link.href = 'http://' + app + '.' + BASE_DOMAIN;
+      } else {
+        link.href = 'http://' + app + '-' + version + '.' + BASE_DOMAIN;
+      }
+      link.target = '_blank';
+    });
+
+    document.querySelectorAll('dialog').forEach((dialog) => {
+      dialog.addEventListener('click', (event) => {
+        if (event.target === dialog) dialog.close();
+      });
+    });
+
+    syncRequestAppContext();
+    syncModelInput('request');
+    {% if user_role == 'admin' %}syncModelInput('create');{% endif %}
+    filterRuns();
+    {% if user_role == 'admin' %}syncPromptGuidance('create');{% endif %}
+  </script>
+</body>
+</html>

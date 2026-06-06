@@ -1,0 +1,10 @@
+apiVersion: skupper.io/v2alpha1
+kind: Connector
+metadata:
+  name: local-ingress
+  namespace: ingress-nginx
+spec:
+  port: 80
+  routingKey: local-ingress
+  selector: app.kubernetes.io/component=controller,app.kubernetes.io/instance=ingress-nginx,app.kubernetes.io/name=ingress-nginx
+  type: tcp

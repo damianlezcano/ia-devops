@@ -1,0 +1,121 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: opencode-config
+  namespace: ci
+data:
+  opencode.json: |
+    {
+      "$schema": "https://opencode.ai/config.json",
+      "model": "local-llama/gemma",
+      "small_model": "local-llama/gemma",
+      "provider": {
+        "opencode-zen": {
+          "name": "OpenCode Zen",
+          "npm": "@ai-sdk/openai-compatible",
+          "options": {
+            "baseURL": "https://opencode.ai/zen/v1/chat/completions",
+            "apiKey": "{env:OPENCODE_ZEN_API_KEY}"
+          },
+          "models": {
+            "big-pickle": {
+              "name": "OpenCode Zen Big Pickle (free)",
+              "id": "big-pickle",
+              "attachment": false,
+              "reasoning": true,
+              "tool_call": true,
+              "temperature": true,
+              "limit": {
+                "context": 262144,
+                "output": 8192
+              },
+              "modalities": {
+                "input": ["text"],
+                "output": ["text"]
+              }
+            },
+            "nemotron-3-super-free": {
+              "name": "OpenCode Zen Nemotron 3 Super Free",
+              "id": "nemotron-3-super-free",
+              "attachment": false,
+              "reasoning": true,
+              "tool_call": true,
+              "temperature": true,
+              "limit": {
+                "context": 131072,
+                "output": 8192
+              },
+              "modalities": {
+                "input": ["text"],
+                "output": ["text"]
+              }
+            },
+            "minimax-m2.5-free": {
+              "name": "OpenCode Zen MiniMax M2.5 Free",
+              "id": "minimax-m2.5-free",
+              "attachment": false,
+              "reasoning": true,
+              "tool_call": true,
+              "temperature": true,
+              "limit": {
+                "context": 131072,
+                "output": 8192
+              },
+              "modalities": {
+                "input": ["text"],
+                "output": ["text"]
+              }
+            }
+          }
+        },
+        "gemini-openai": {
+          "name": "Google Gemini OpenAI-compatible",
+          "npm": "@ai-sdk/openai-compatible",
+          "options": {
+            "baseURL": "https://generativelanguage.googleapis.com/v1beta/openai",
+            "apiKey": "{env:GEMINI_API_KEY}"
+          },
+          "models": {
+            "gemini-2.0-flash": {
+              "name": "Gemini 2.0 Flash",
+              "id": "gemini-2.0-flash",
+              "attachment": false,
+              "reasoning": true,
+              "tool_call": true,
+              "temperature": true,
+              "limit": {
+                "context": 1048576,
+                "output": 8192
+              },
+              "modalities": {
+                "input": ["text"],
+                "output": ["text"]
+              }
+            }
+          }
+        },
+        "local-llama": {
+          "name": "Local Llama.cpp",
+          "npm": "@ai-sdk/openai-compatible",
+          "api": "http://host.minikube.internal:18080/v1",
+          "models": {
+            "gemma": {
+              "name": "Gemma Local",
+              "id": "gemma-4-e4b",
+              "attachment": false,
+              "reasoning": true,
+              "tool_call": false,
+              "temperature": true,
+              "limit": {
+                "context": 32768,
+                "output": 8192
+              },
+              "modalities": {
+                "input": ["text"],
+                "output": ["text"]
+              }
+            }
+          }
+        }
+      }
+    }

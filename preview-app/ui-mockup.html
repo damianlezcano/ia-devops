@@ -1,0 +1,416 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI App Factory — Boceto</title>
+<style>
+:root {
+  --bg: #f4f6f9;
+  --card: #ffffff;
+  --text: #1a1a2e;
+  --muted: #64748b;
+  --border: #e2e8f0;
+  --primary: #4f46e5;
+  --primary-light: #eef2ff;
+  --green: #16a34a;
+  --green-bg: #f0fdf4;
+  --yellow: #ca8a04;
+  --yellow-bg: #fefce8;
+  --preview: #6366f1;
+  --preview-bg: #eef2ff;
+  --preview-border: #c7d2fe;
+  --orange: #ea580c;
+  --orange-bg: #fff7ed;
+  --red: #dc2626;
+  --red-bg: #fef2f2;
+  --gray: #94a3b8;
+  --gray-bg: #f8fafc;
+  --radius: 14px;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
+header { background: var(--card); border-bottom: 1px solid var(--border); padding: 14px 24px; display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
+header h1 { font-size: 18px; font-weight: 700; }
+header .user-area { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+.pill-group { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.pill-group a { padding: 5px 10px; font-size: 12px; text-decoration: none; color: var(--muted); font-weight: 600; }
+.pill-group a.active { background: var(--primary); color: white; }
+main { max-width: 1200px; margin: 0 auto; padding: 20px 24px; }
+.bar { display: flex; gap: 14px; flex-wrap: wrap; margin-bottom: 20px; }
+.metric { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 18px; flex: 1; min-width: 110px; }
+.metric.warn { border-color: #f59e0b; background: var(--yellow-bg); }
+.metric .label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.metric .value { font-size: 22px; font-weight: 700; margin-top: 2px; }
+.section-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; flex-wrap: wrap; gap: 10px; }
+.section-header h2 { font-size: 16px; }
+.grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); }
+.app-card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.app-card-header { padding: 16px 18px 12px; display: flex; justify-content: space-between; align-items: flex-start; }
+.app-card-header h3 { font-size: 15px; }
+.app-card-header h3 a { color: var(--text); text-decoration: none; }
+.app-card-header h3 a:hover { color: var(--primary); text-decoration: underline; }
+.app-card-header .header-actions { display: flex; gap: 6px; align-items: center; flex-shrink: 0; }
+.icon-btn { width: 28px; height: 28px; border-radius: 7px; border: 1px solid var(--border); background: var(--gray-bg); cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 13px; color: var(--muted); transition: all .15s; line-height: 1; }
+.icon-btn:hover { background: var(--red-bg); color: var(--red); border-color: #fecaca; }
+.icon-btn.on { color: var(--green); border-color: #bbf7d0; }
+.icon-btn.on:hover { background: var(--green-bg); color: var(--green); }
+.warn-pill { display: inline-flex; align-items: center; gap: 3px; padding: 3px 8px; border-radius: 999px; font-size: 10px; font-weight: 700; background: var(--yellow-bg); color: var(--yellow); border: 1px solid #fde68a; }
+.preview-warning { margin: 4px 18px 12px; padding: 9px 14px; background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; font-size: 11px; color: #92400e; display: flex; justify-content: space-between; align-items: center; }
+.badge { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+.badge-live { background: var(--green-bg); color: var(--green); }
+.badge-off { background: var(--gray-bg); color: var(--gray); }
+.badge-building { background: var(--yellow-bg); color: var(--yellow); animation: pulse 1.5s ease-in-out infinite; }
+.badge-error { background: var(--red-bg); color: var(--red); }
+@keyframes pulse { 0%,100% { opacity: 0.7; } 50% { opacity: 1; } }
+.app-card-body { padding: 0 18px 8px; }
+.app-card-body p { font-size: 13px; color: var(--muted); margin-bottom: 4px; }
+.app-card-body .desc { font-size: 12px; background: var(--gray-bg); padding: 8px 12px; border-radius: 8px; color: var(--text); margin: 6px 0; line-height: 1.4; }
+.app-card-footer { padding: 10px 18px; border-top: 1px solid var(--border); display: flex; gap: 6px; flex-wrap: wrap; }
+.btn { padding: 7px 14px; border-radius: 8px; border: 0; font-weight: 600; font-size: 12px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.btn-primary { background: var(--primary); color: white; }
+.btn-outline { background: var(--primary-light); color: var(--primary); border: 1px solid var(--primary); }
+.btn-green { background: var(--green); color: white; }
+.btn-gray { background: var(--gray-bg); color: var(--muted); border: 1px solid var(--border); }
+.btn-orange { background: var(--orange); color: white; }
+.btn-red { background: var(--red); color: white; }
+.btn-red-outline { background: var(--red-bg); color: var(--red); border: 1px solid #fecaca; }
+.preview-section { margin: 0 18px 10px; padding: 12px 14px; background: var(--preview-bg); border: 1px solid var(--preview-border); border-radius: 10px; }
+.preview-section .preview-label { font-size: 10px; font-weight: 700; color: var(--preview); text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 4px; display: flex; justify-content: space-between; align-items: center; }
+.preview-section p { font-size: 12px; margin-bottom: 3px; color: var(--text); }
+.preview-actions { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; align-items: center; }
+.error-section { margin: 0 18px 10px; padding: 12px 14px; background: var(--red-bg); border: 1px solid #fecaca; border-radius: 10px; }
+.error-section .error-label { font-size: 10px; font-weight: 700; color: var(--red); text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 4px; }
+.error-section p { font-size: 12px; color: var(--text); margin-bottom: 4px; }
+.details { border-top: 1px solid var(--border); }
+.details summary { padding: 10px 18px; cursor: pointer; font-size: 12px; color: var(--muted); font-weight: 600; }
+.details-content { padding: 0 18px 14px; font-size: 12px; }
+.history-item { padding: 7px 10px; border-radius: 7px; background: var(--gray-bg); margin-bottom: 5px; font-size: 11px; position: relative; display: flex; justify-content: space-between; align-items: center; }
+.history-item .tooltip { display: none; position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%); background: #1e293b; color: #f1f5f9; padding: 7px 10px; border-radius: 7px; font-size: 11px; white-space: normal; max-width: 260px; z-index: 10; box-shadow: 0 4px 12px rgba(0,0,0,0.2); pointer-events: none; }
+.history-item:hover .tooltip { display: block; }
+.history-item-right { display: flex; gap: 4px; align-items: center; flex-shrink: 0; }
+.version-link { color: var(--primary); text-decoration: none; font-family: monospace; font-size: 11px; border-bottom: 1px dashed var(--primary); }
+.version-link:hover { border-bottom-style: solid; }
+.subtle-btn { font-size: 10px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); background: transparent; color: var(--muted); cursor: pointer; }
+.subtle-btn:hover { background: var(--gray-bg); color: var(--text); }
+.resource-alert { background: var(--orange-bg); border: 1px solid #fed7aa; border-radius: var(--radius); padding: 12px 18px; margin-bottom: 18px; font-size: 13px; display: flex; justify-content: space-between; align-items: center; }
+.modal-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.4); z-index: 100; align-items: center; justify-content: center; }
+.modal-overlay.open { display: flex; }
+.modal { background: var(--card); border-radius: var(--radius); padding: 24px; max-width: 540px; width: 90vw; max-height: 90vh; overflow-y: auto; }
+.modal h3 { margin-bottom: 14px; font-size: 16px; }
+.form-group { margin-bottom: 12px; }
+.form-group label { display: block; font-size: 12px; font-weight: 600; margin-bottom: 3px; }
+.form-group input, .form-group textarea, .form-group select { width: 100%; padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px; font: inherit; font-size: 13px; }
+.form-group textarea { min-height: 90px; resize: vertical; }
+.form-group input[readonly], .form-group select:disabled { background: var(--gray-bg); color: var(--muted); }
+.form-actions { display: flex; gap: 8px; margin-top: 16px; justify-content: flex-end; }
+.upload-zone { border: 2px dashed var(--border); border-radius: 10px; padding: 16px; text-align: center; cursor: pointer; font-size: 12px; color: var(--muted); transition: border-color .2s; }
+.upload-zone:hover { border-color: var(--primary); color: var(--primary); }
+.file-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; background: var(--primary-light); border-radius: 8px; font-size: 11px; color: var(--primary); margin: 4px 4px 0 0; }
+.empty { text-align: center; padding: 48px 24px; color: var(--muted); }
+@media (max-width: 640px) { .grid { grid-template-columns: 1fr; } header { flex-direction: column; align-items: flex-start; } }
+</style>
+</head>
+<body>
+
+<!-- ====== HEADER ====== -->
+<header>
+  <h1>Mis Aplicaciones</h1>
+  <div class="user-area">
+    <div class="pill-group">
+      <a href="#" onclick="setLang('es')" class="active" id="lang-es">ES</a>
+      <a href="#" onclick="setLang('en')" id="lang-en">EN</a>
+    </div>
+    <div class="pill-group">
+      <a href="#" onclick="setTheme('light')" class="active" id="theme-light">☀️</a>
+      <a href="#" onclick="setTheme('dark')" id="theme-dark">🌙</a>
+    </div>
+    <strong>admin</strong>
+    <span style="color:var(--muted);font-size:11px;">admin</span>
+    <button class="btn btn-primary" onclick="openCreateModal()">+ Nueva app</button>
+  </div>
+</header>
+
+<main>
+
+<!-- ====== RESOURCE ALERT (scenario 7) ====== -->
+<div class="resource-alert">
+  <span>⚠️ <strong>CPU al 92%</strong> — considerá apagar apps que no estés usando para liberar recursos.</span>
+  <button class="btn btn-gray" style="font-size:11px;">Entendido</button>
+</div>
+
+<!-- ====== MÉTRICAS ====== -->
+<div class="bar">
+  <div class="metric warn"><div class="label">CPU</div><div class="value" style="color:#ea580c">92%</div></div>
+  <div class="metric"><div class="label">RAM</div><div class="value" style="color:#16a34a">31%</div></div>
+  <div class="metric"><div class="label">Apps activas</div><div class="value" style="color:#4f46e5">3</div></div>
+  <div class="metric"><div class="label">En prueba</div><div class="value" style="color:#ca8a04">2</div></div>
+</div>
+
+<!-- ====== APPS ====== -->
+<div class="section-header">
+  <h2>Aplicaciones</h2>
+  <select onchange="filterApps(this.value)" style="padding:6px 10px;border:1px solid var(--border);border-radius:8px;font:inherit;font-size:12px;">
+    <option value="">Todas</option>
+    <option value="planificador-comida-por-ubicacion">planificador-comida-por-ubicacion</option>
+    <option value="corredora">corredora</option>
+    <option value="futbolmundial">futbolmundial</option>
+    <option value="testapp1">testapp1</option>
+    <option value="preciodepizzarrabcr">preciodepizzarrabcr</option>
+  </select>
+</div>
+
+<div class="grid">
+
+  <!-- ====== planificador-comida-por-ubicacion — PRODUCCIÓN + 2 PRUEBAS + ERROR (admin view) ====== -->
+  <div class="app-card" data-app="planificador-comida-por-ubicacion">
+    <div class="app-card-header">
+      <div>
+        <h3><a href="#" title="Abrir aplicación">planificador-comida-por-ubicacion</a></h3>
+        <span class="badge badge-live">● En producción</span>
+      </div>
+      <div class="header-actions">
+        <button class="icon-btn" onclick="openRequestModal('planificador-comida-por-ubicacion','main')" title="Solicitar cambio" style="color:var(--primary);">+</button>
+        <button class="icon-btn on" title="Apagar app">⏻</button>
+      </div>
+    </div>
+    <div class="app-card-body">
+      <p><strong>Tipo:</strong> Web · <strong>Versión:</strong> v20260428-210437</p>
+      <div class="desc">Planificador de comidas semanal con búsqueda por ubicación y recetas personalizadas</div>
+    </div>
+    <div class="preview-warning">
+      <span>⚠ <strong>2 versiones en prueba simultáneas</strong> — considerá cerrar las que no estés usando</span>
+      <span style="font-size:10px;white-space:nowrap;">ceci · damian</span>
+    </div>
+    <!-- Preview #1: ceci — activa -->
+    <div class="preview-section">
+      <div class="preview-label">
+        <span>🔬 En prueba</span>
+        <span style="font-weight:400;text-transform:none;">ceci · v20260429-1503</span>
+      </div>
+      <p class="desc" style="margin:4px 0;">"agregar modo oscuro en el panel de recetas"</p>
+      <div class="preview-actions">
+        <a href="#" class="btn btn-outline" style="font-size:11px;padding:5px 10px;">Probar versión</a>
+        <button class="btn btn-green" style="font-size:11px;padding:5px 10px;" title="Solo admin">Aprobar</button>
+        <button class="icon-btn" style="width:24px;height:24px;font-size:14px;" onclick="openRequestModal('planificador-comida-por-ubicacion','v20260429-1503')" title="Solicitar cambio">+</button>
+        <span style="font-size:10px;color:var(--muted);margin-left:auto;">Esperando aprobación</span>
+      </div>
+      <details style="margin-top:6px;">
+        <summary style="cursor:pointer;font-size:11px;color:var(--muted);font-weight:600;">Historial (3 intentos)</summary>
+        <div style="margin-top:4px;">
+          <div class="history-item">
+            <span><strong>v20260429-1503</strong> · Mejora</span>
+            <div class="history-item-right">
+              <button class="subtle-btn" title="Deshacer este cambio">↩ Deshacer</button>
+            </div>
+            <span class="tooltip">"agregar modo oscuro en el panel de recetas" — ceci · 29/04 15:03</span>
+          </div>
+          <div class="history-item">
+            <span><strong>v20260429-1130</strong> · Corrección</span>
+            <span class="tooltip">"el botón de guardar no funciona en mobile" — ceci · 29/04 11:30</span>
+          </div>
+          <div class="history-item" style="background:var(--red-bg);border:1px solid #fecaca;">
+            <span><strong>v20260429-2200</strong> · Mejora · <span style="color:var(--red);">Falló</span></span>
+            <div class="history-item-right">
+              <button class="subtle-btn" style="color:var(--red);">↻ Reintentar</button>
+            </div>
+            <span class="tooltip">"agregar integración con API de clima" — admin · 29/04 22:00 · Error: API key no configurada</span>
+          </div>
+        </div>
+      </details>
+    </div>
+    <!-- Preview #2: damian — activa -->
+    <div class="preview-section" style="margin-top:4px;">
+      <div class="preview-label">
+        <span>🔬 En prueba (otra versión)</span>
+        <span style="font-weight:400;text-transform:none;">damian · v20260429-1845</span>
+      </div>
+      <p class="desc" style="margin:4px 0;">"agregar soporte para alergias e intolerancias"</p>
+      <div class="preview-actions">
+        <a href="#" class="btn btn-outline" style="font-size:11px;padding:5px 10px;">Probar versión</a>
+        <button class="btn btn-green" style="font-size:11px;padding:5px 10px;" title="Solo admin">Aprobar</button>
+        <button class="icon-btn" style="width:24px;height:24px;font-size:14px;" onclick="openRequestModal('planificador-comida-por-ubicacion','v20260429-1845')" title="Solicitar cambio">+</button>
+        <span style="font-size:10px;color:var(--muted);margin-left:auto;">Esperando aprobación</span>
+      </div>
+    </div>
+    <details class="details">
+      <summary>Ver historial de producción (3 cambios)</summary>
+      <div class="details-content">
+        <div class="history-item">
+          <span><strong><a href="#" class="version-link">v20260428-210437</a></strong> · Mejora · En producción <span style="color:var(--green)">●</span></span>
+          <span class="tooltip">"agregar sección de contacto en el footer" — admin · 28/04 21:04</span>
+        </div>
+        <div class="history-item">
+          <span><strong><a href="#" class="version-link">v20260427-193819</a></strong> · Mejora · Versión anterior</span>
+          <div class="history-item-right">
+            <button class="subtle-btn" title="Volver a esta versión">↺ Rollback</button>
+          </div>
+          <span class="tooltip">"agregar búsqueda por ubicación GPS" — admin · 27/04 19:38</span>
+        </div>
+        <div class="history-item">
+          <span><strong><a href="#" class="version-link">v20260427-173715</a></strong> · Mejora · Versión anterior</span>
+          <div class="history-item-right">
+            <button class="subtle-btn" title="Volver a esta versión">↺ Rollback</button>
+          </div>
+          <span class="tooltip">"generar planificador semanal automático" — admin · 27/04 17:37</span>
+        </div>
+      </div>
+    </details>
+  </div>
+
+  <!-- ====== corredora — PRODUCCIÓN ====== -->
+  <div class="app-card" data-app="corredora">
+    <div class="app-card-header">
+      <div>
+        <h3><a href="#" title="Abrir aplicación">corredora</a></h3>
+        <span class="badge badge-live">● En producción</span>
+      </div>
+      <div class="header-actions">
+        <button class="icon-btn" onclick="openRequestModal('corredora','main')" title="Solicitar cambio" style="color:var(--primary);">+</button>
+        <button class="icon-btn on" title="Apagar app">⏻</button>
+      </div>
+    </div>
+    <div class="app-card-body">
+      <p><strong>Tipo:</strong> Web · <strong>Versión:</strong> v20260427-141336</p>
+      <div class="desc">Seguimiento de calidad que enviaron los compradores a cámara. Agro Chechu</div>
+    </div>
+  </div>
+
+  <!-- ====== testapp1 — APAGADA ====== -->
+  <div class="app-card" data-app="testapp1">
+    <div class="app-card-header">
+      <div>
+        <h3>testapp1</h3>
+        <span class="badge badge-off">● Apagada</span>
+      </div>
+      <div class="header-actions">
+        <button class="icon-btn" onclick="openRequestModal('testapp1','main')" title="Solicitar cambio" style="color:var(--primary);">+</button>
+        <button class="icon-btn" title="Encender app">▶</button>
+      </div>
+    </div>
+    <div class="app-card-body">
+      <p><strong>Tipo:</strong> Web · <strong>Versión:</strong> v20260428-224426</p>
+    </div>
+  </div>
+
+  <!-- ====== futbolmundial — PRODUCCIÓN ====== -->
+  <div class="app-card" data-app="futbolmundial">
+    <div class="app-card-header">
+      <div>
+        <h3><a href="#" title="Abrir aplicación">futbolmundial</a></h3>
+        <span class="badge badge-live">● En producción</span>
+      </div>
+      <div class="header-actions">
+        <button class="icon-btn" onclick="openRequestModal('futbolmundial','main')" title="Solicitar cambio" style="color:var(--primary);">+</button>
+        <button class="icon-btn on" title="Apagar app">⏻</button>
+      </div>
+    </div>
+    <div class="app-card-body">
+      <p><strong>Tipo:</strong> Web · <strong>Versión:</strong> v20260429-001405</p>
+    </div>
+  </div>
+
+  <!-- ====== preciodepizzarrabcr — CONSTRUYENDO ====== -->
+  <div class="app-card" data-app="preciodepizzarrabcr">
+    <div class="app-card-header">
+      <div>
+        <h3>preciodepizzarrabcr</h3>
+        <span class="badge badge-building">◌ Construyendo</span>
+      </div>
+    </div>
+    <div class="app-card-body">
+      <p><strong>Tipo:</strong> Web</p>
+      <div class="desc">Precios de pizarra BCR</div>
+    </div>
+    <div class="app-card-footer">
+      <span style="font-size:12px;color:var(--muted);align-self:center;">Generando código...</span>
+      <button class="btn btn-gray" style="margin-left:auto;">Cancelar</button>
+    </div>
+  </div>
+
+</div>
+
+</main>
+
+<!-- ====== MODAL: NUEVA APP (admin) ====== -->
+<div class="modal-overlay" id="create-modal">
+  <div class="modal">
+    <h3>Crear nueva aplicación</h3>
+    <div class="form-group"><label>Nombre</label><input placeholder="ej: pedidos-clientes"></div>
+    <div class="form-group"><label>Tipo</label>
+      <select><option value="web">Web (Node.js full-stack)</option><option value="microservice">Microservicio (Python)</option></select>
+    </div>
+    <div class="form-group"><label>¿Qué debe hacer?</label><textarea placeholder="Describí la app que necesitás crear..."></textarea></div>
+    <div class="form-group">
+      <label>Archivos (opcional)</label>
+      <div class="upload-zone" onclick="this.nextElementSibling.click()">
+        📎 Arrastrá archivos o hacé click para adjuntar<br><span style="font-size:10px;">Excel, imágenes, documentos</span>
+      </div>
+      <input type="file" multiple style="display:none" onchange="showFiles(this)">
+      <div id="create-files"></div>
+    </div>
+    <details style="margin-top:10px;">
+      <summary style="cursor:pointer;font-size:12px;color:var(--muted);">Opciones avanzadas</summary>
+      <div style="margin-top:8px;">
+        <div class="form-group"><label>Motor de IA</label><select><option>opencode (recomendado)</option><option>gemini-cli</option></select></div>
+        <div class="form-group"><label>Modelo</label><select><option>Big Pickle (gratuito)</option><option>Gemini Flash</option><option>Nemotron 3 Super</option></select></div>
+      </div>
+    </details>
+    <div class="form-actions">
+      <button class="btn btn-gray" onclick="document.getElementById('create-modal').classList.remove('open')">Cancelar</button>
+      <button class="btn btn-primary">Crear aplicación</button>
+    </div>
+  </div>
+</div>
+
+<!-- ====== MODAL: SOLICITAR CAMBIO (unificado) ====== -->
+<div class="modal-overlay" id="request-modal">
+  <div class="modal">
+    <h3>Solicitar cambio</h3>
+    <div class="form-group"><label>Aplicación</label><input readonly id="req-app-name"></div>
+    <div class="form-group"><label>Basado en</label>
+      <select id="req-base-ref"><option value="main">Versión en producción (main)</option><option value="v20260429-1503">Preview de ceci</option><option value="v20260429-1845">Preview de damian</option></select>
+    </div>
+    <div class="form-group"><label>Tipo de solicitud</label>
+      <div style="display:flex;gap:8px;">
+        <label style="display:flex;align-items:center;gap:6px;padding:10px 14px;border:1px solid var(--border);border-radius:8px;cursor:pointer;flex:1;">
+          <input type="radio" name="req-type" value="add_feature" checked> ✏️ Mejora
+        </label>
+        <label style="display:flex;align-items:center;gap:6px;padding:10px 14px;border:1px solid var(--border);border-radius:8px;cursor:pointer;flex:1;">
+          <input type="radio" name="req-type" value="bug_fix"> 🐛 Corrección
+        </label>
+      </div>
+    </div>
+    <div class="form-group"><label>¿Qué necesitás?</label><textarea placeholder="Describí el cambio o el problema..."></textarea></div>
+    <div class="form-group">
+      <label>Archivos (opcional)</label>
+      <div class="upload-zone" onclick="this.nextElementSibling.click()">📎 Adjuntar archivos</div>
+      <input type="file" multiple style="display:none">
+    </div>
+    <details style="margin-top:10px;">
+      <summary style="cursor:pointer;font-size:12px;color:var(--muted);">Opciones avanzadas</summary>
+      <div style="margin-top:8px;">
+        <div class="form-group"><label>Motor de IA</label><select><option>opencode (recomendado)</option><option>gemini-cli</option></select></div>
+        <div class="form-group"><label>Modelo</label><select><option>Big Pickle (gratuito)</option><option>Gemini Flash</option></select></div>
+      </div>
+    </details>
+    <div class="form-actions">
+      <button class="btn btn-gray" onclick="document.getElementById('request-modal').classList.remove('open')">Cancelar</button>
+      <button class="btn btn-primary">Enviar solicitud</button>
+    </div>
+  </div>
+</div>
+
+<script>
+function setLang(lang) { document.querySelectorAll('#lang-es, #lang-en').forEach(el => el.classList.toggle('active', el.id === 'lang-'+lang)); }
+function setTheme(theme) { document.querySelectorAll('#theme-light, #theme-dark').forEach(el => el.classList.toggle('active', el.id === 'theme-'+theme)); }
+function openCreateModal() { document.getElementById('create-modal').classList.add('open'); }
+function openRequestModal(app, base) {
+  document.getElementById('req-app-name').value = app;
+  document.getElementById('req-base-ref').value = base || 'main';
+  document.getElementById('request-modal').classList.add('open');
+}
+document.querySelectorAll('.modal-overlay').forEach(o => o.addEventListener('click', e => { if (e.target === o) o.classList.remove('open'); }));
+</script>
+</body>
+</html>

@@ -1,0 +1,49 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  annotations:
+    kubectl.kubernetes.io/last-applied-configuration: '{"apiVersion":"tekton.dev/v1","kind":"Task","metadata":{"annotations":{},"name":"clone-gitea-repo","namespace":"ci"},"spec":{"params":[{"name":"repo-path","type":"string"},{"default":"main","name":"revision","type":"string"}],"steps":[{"env":[{"name":"GITEA_USERNAME","valueFrom":{"secretKeyRef":{"key":"username","name":"gitea-basic-auth"}}},{"name":"GITEA_PASSWORD","valueFrom":{"secretKeyRef":{"key":"password","name":"gitea-basic-auth"}}}],"image":"alpine/git:2.47.2","name":"clone","script":"#!/bin/sh\nset
+      -eu\nrm -rf \"$(workspaces.source.path)\"/*\nREPO_URL=\"http://${GITEA_USERNAME}:${GITEA_PASSWORD}@gitea-http.gitea.svc.cluster.local:3000/$(params.repo-path)\"\ngit
+      clone --branch \"$(params.revision)\" \"$REPO_URL\" \"$(workspaces.source.path)\"\ngit
+      -C \"$(workspaces.source.path)\" config --global --add safe.directory \"$(workspaces.source.path)\"\n"}],"workspaces":[{"name":"source"}]}}
+
+      '
+  name: clone-gitea-repo
+spec:
+  params:
+  - name: repo-path
+    type: string
+  - default: main
+    name: revision
+    type: string
+  steps:
+  - computeResources: {}
+    env:
+    - name: GITEA_USERNAME
+      valueFrom:
+        secretKeyRef:
+          key: username
+          name: gitea-basic-auth
+    - name: GITEA_PASSWORD
+      valueFrom:
+        secretKeyRef:
+          key: password
+          name: gitea-basic-auth
+    image: alpine/git:2.47.2
+    name: clone
+    script: '#!/bin/sh
+
+      set -eu
+
+      rm -rf "$(workspaces.source.path)"/*
+
+      REPO_URL="http://${GITEA_USERNAME}:${GITEA_PASSWORD}@gitea-http.gitea.svc.cluster.local:3000/$(params.repo-path)"
+
+      git clone --branch "$(params.revision)" "$REPO_URL" "$(workspaces.source.path)"
+
+      git -C "$(workspaces.source.path)" config --global --add safe.directory "$(workspaces.source.path)"
+
+      '
+  workspaces:
+  - name: source
+

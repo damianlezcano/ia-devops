@@ -1,0 +1,12 @@
+[Unit]
+Description=Expose Minikube ingress on host port 80
+After=network.target docker.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/socat TCP-LISTEN:80,fork,reuseaddr,bind=0.0.0.0 TCP:REPLACE_MINIKUBE_IP:80
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

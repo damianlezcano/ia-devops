@@ -1,0 +1,2002 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: pipeline-runner
+  namespace: ci
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-type-prompts
+  namespace: ci
+data:
+  web.md: |
+    App type guidance:
+    - This is a Node.js full-stack web application.
+    - This architecture is mandatory for all web apps from now on, even when the requested UI is simple.
+    - Use a single runtime, a single image, a single container, and a single pod for the web app.
+    - The frontend is responsible only for presenting the UI and consuming the backend-for-frontend endpoints.
+    - The backend-for-frontend is responsible for `/api/...`, CORS, integrations with external services, parsing, scraping when needed, validation, orchestration, and business rules.
+    - Do not implement business rules, scraping, parsing, or direct external service integrations in frontend-only code.
+    - Preferred repository structure for web apps: `package.json` at repo root, `server.js` at repo root, `frontend/` for UI code, and `bff/` for backend-for-frontend code.
+    - If the repository already has a clear Node full-stack structure, preserve and extend it instead of creating a parallel structure.
+    - If the repository is empty or nearly empty, create the minimum working full-stack structure with `package.json`, `server.js`, `frontend/`, and `bff/`.
+    - The same Node process must serve the frontend assets and expose the backend-for-frontend endpoints under `/api/...`.
+    - Expose at least `/healthz`, `/api/healthz`, and an OpenAPI contract for the BFF.
+    - The BFF must publish an OpenAPI description that other modules can consume, preferably at `/api/openapi.json` and optionally a simple docs page.
+    - Keep the OpenAPI contract aligned with the real endpoints and response shapes exposed by the BFF.
+    - Frontend code should call relative backend endpoints like `/api/...`, not hardcoded third-party URLs.
+    - Put integrations, secrets handling, data transformation, and reusable business logic in `bff/` so other modules can reuse that logic through the backend surface.
+    - Keep the visible result observable in the rendered application without extra manual setup.
+    - Include the scripts and dependencies required to build and run the app from `package.json`.
+    - Do not generate a static-only site for `web`.
+    - Do not create placeholder-only files; implement the requested behavior in code.
+    - Keep filenames, structure, and dependencies minimal, explicit, and deployable.
+  microservice.md: |
+    App type guidance:
+    - This is a Python microservice.
+    - The expected entrypoint is `app.py` at repository root.
+    - Dependencies belong in `requirements.txt` at repository root.
+    - The service should expose a FastAPI application object named `app`.
+    - Keep `/`, `/healthz`, and `/openapi.json` working unless the request explicitly changes them.
+    - The generated service must expose OpenAPI automatically through FastAPI so `/openapi.json` is available.
+    - Enable CORS so that web frontends and other applications can call the service without local connectivity issues.
+    - If the repository is empty or nearly empty, create the minimum working service structure in `app.py` and `requirements.txt`.
+    - Implement the requested behavior in code, not only in comments or documentation.
+    - Keep the code small, explicit, and deployable.
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: pipeline-runner-cluster-admin
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+  - kind: ServiceAccount
+    name: pipeline-runner
+    namespace: ci
+---
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: init-gitea-worktree
+  namespace: ci
+spec:
+  params:
+    - name: repo-owner
+      type: string
+    - name: repo-name
+      type: string
+    - name: revision
+      type: string
+      default: main
+    - name: base-revision
+      type: string
+      default: main
+  workspaces:
+    - name: source
+  stepTemplate:
+    computeResources:
+      requests:
+        cpu: "100m"
+        memory: "128Mi"
+      limits:
+        cpu: "500m"
+        memory: "512Mi"
+  steps:
+    - name: init
+      image: alpine/git:2.47.2
+      env:
+        - name: GITEA_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: gitea-basic-auth
+              key: username
+        - name: GITEA_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: gitea-basic-auth
+              key: password
+      script: |
+        #!/bin/sh
+        set -eu
+        WORKDIR="$(workspaces.source.path)"
+        rm -rf "$WORKDIR"/*
+        rm -rf "$WORKDIR"/.git
+        git init -b "$(params.revision)" "$WORKDIR"
+        git -C "$WORKDIR" config --global --add safe.directory "$WORKDIR"
+        git -C "$WORKDIR" remote add origin "http://${GITEA_USERNAME}:${GITEA_PASSWORD}@gitea-http.gitea.svc.cluster.local:3000/$(params.repo-owner)/$(params.repo-name).git"
+        if git -C "$WORKDIR" ls-remote --exit-code --heads origin "$(params.revision)" >/dev/null 2>&1; then
+          git -C "$WORKDIR" fetch origin "$(params.revision)"
+          git -C "$WORKDIR" checkout -B "$(params.revision)" FETCH_HEAD
+        elif git -C "$WORKDIR" ls-remote --exit-code --heads origin "$(params.base-revision)" >/dev/null 2>&1; then
+          git -C "$WORKDIR" fetch origin "$(params.base-revision)"
+          git -C "$WORKDIR" checkout -B "$(params.revision)" FETCH_HEAD
+        fi
+---
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: seed-app-factory-files
+  namespace: ci
+spec:
+  params:
+    - name: app-name
+      type: string
+    - name: app-type
+      type: string
+    - name: host-suffix
+      type: string
+    - name: version
+      type: string
+      default: ""
+  workspaces:
+    - name: source
+  stepTemplate:
+    computeResources:
+      requests:
+        cpu: "100m"
+        memory: "128Mi"
+      limits:
+        cpu: "500m"
+        memory: "512Mi"
+  steps:
+    - name: seed
+      image: python:3.12-alpine
+      script: |
+        #!/usr/bin/env python3
+        import json
+        from pathlib import Path
+        import shutil
+
+        repo = Path("$(workspaces.source.path)")
+        (repo / "skills").mkdir(parents=True, exist_ok=True)
+        (repo / "opencode").mkdir(parents=True, exist_ok=True)
+
+        (repo / ".gitignore").write_text(".venv/\n__pycache__/\nnode_modules/\ndist/\nbuild/\n")
+        (repo / "ai-platform.json").write_text(json.dumps({
+            "app_name": "$(params.app-name)",
+            "app_type": "$(params.app-type)",
+            "host": "http://$(params.app-name).$(params.host-suffix)",
+        }, indent=2) + "\n")
+
+        readme = repo / "README.md"
+        if not readme.exists():
+            readme.write_text(f"# $(params.app-name)\n\nGenerated by the AI App Factory.\n")
+
+        app_type = "$(params.app-type)"
+        if app_type == "web":
+            frontend_dir = repo / "frontend"
+            bff_dir = repo / "bff"
+            frontend_dir.mkdir(parents=True, exist_ok=True)
+            bff_dir.mkdir(parents=True, exist_ok=True)
+
+            legacy_site = repo / "site"
+            legacy_root_index = repo / "index.html"
+            frontend_index = frontend_dir / "index.html"
+            if not frontend_index.exists():
+                if legacy_site.exists() and any(legacy_site.iterdir()):
+                    shutil.copytree(legacy_site, frontend_dir, dirs_exist_ok=True)
+                elif legacy_root_index.exists():
+                    shutil.copy2(legacy_root_index, frontend_index)
+                else:
+                    frontend_index.write_text(
+                        "<!doctype html>\n"
+                        "<html lang=\"en\">\n"
+                        "<head>\n"
+                        "  <meta charset=\"utf-8\">\n"
+                        "  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
+                        f"  <title>$(params.app-name)</title>\n"
+                        "  <style>body{font-family:Arial,sans-serif;margin:0;padding:32px;background:#f8fafc;color:#0f172a}main{max-width:840px;margin:0 auto}.card{background:white;border:1px solid #e2e8f0;border-radius:16px;padding:24px;box-shadow:0 10px 30px rgba(15,23,42,.08)}</style>\n"
+                        "</head>\n"
+                        "<body>\n"
+                        "  <main>\n"
+                        "    <div class=\"card\">\n"
+                        f"      <h1>$(params.app-name)</h1>\n"
+                        "      <p>Starter full-stack web application.</p>\n"
+                        "      <p id=\"status\">Loading...</p>\n"
+                        "    </div>\n"
+                        "  </main>\n"
+                        "  <script>fetch('/api/healthz').then((r)=>r.json()).then((data)=>{document.getElementById('status').textContent=`Backend status: ${data.status || 'ok'}`}).catch(()=>{document.getElementById('status').textContent='Backend unavailable'})</script>\n"
+                        "</body>\n"
+                        "</html>\n"
+                    )
+
+            package_json = repo / "package.json"
+            package_data = {}
+            if package_json.exists():
+                try:
+                    package_data = json.loads(package_json.read_text())
+                except Exception:
+                    package_data = {}
+            if not isinstance(package_data, dict):
+                package_data = {}
+            package_data.setdefault("name", "$(params.app-name)")
+            package_data.setdefault("private", True)
+            package_data.setdefault("scripts", {})
+            if not isinstance(package_data["scripts"], dict):
+                package_data["scripts"] = {}
+            package_data["scripts"].setdefault("start", "node server.js")
+            package_data.setdefault("dependencies", {})
+            if not isinstance(package_data["dependencies"], dict):
+                package_data["dependencies"] = {}
+            package_data["dependencies"].setdefault("cors", "^2.8.5")
+            package_data["dependencies"].setdefault("express", "^4.21.2")
+            package_json.write_text(json.dumps(package_data, indent=2) + "\n")
+
+            bff_app = bff_dir / "app.js"
+            if not bff_app.exists():
+                bff_app.write_text(
+                    "const express = require('express');\n"
+                    "\n"
+                    "const router = express.Router();\n"
+                    "const openapi = {\n"
+                    "  openapi: '3.0.3',\n"
+                    "  info: {\n"
+                    "    title: '$(params.app-name) BFF API',\n"
+                    "    version: '1.0.0'\n"
+                    "  },\n"
+                    "  paths: {\n"
+                    "    '/api/healthz': {\n"
+                    "      get: {\n"
+                    "        summary: 'Health check',\n"
+                    "        responses: {\n"
+                    "          '200': {\n"
+                    "            description: 'Service health status'\n"
+                    "          }\n"
+                    "        }\n"
+                    "      }\n"
+                    "    },\n"
+                    "    '/api/config': {\n"
+                    "      get: {\n"
+                    "        summary: 'Frontend configuration',\n"
+                    "        responses: {\n"
+                    "          '200': {\n"
+                    "            description: 'Runtime app configuration'\n"
+                    "          }\n"
+                    "        }\n"
+                    "      }\n"
+                    "    },\n"
+                    "    '/api/openapi.json': {\n"
+                    "      get: {\n"
+                    "        summary: 'OpenAPI contract',\n"
+                    "        responses: {\n"
+                    "          '200': {\n"
+                    "            description: 'OpenAPI JSON contract for the BFF'\n"
+                    "          }\n"
+                    "        }\n"
+                    "      }\n"
+                    "    }\n"
+                    "  }\n"
+                    "};\n"
+                    "\n"
+                    "router.get('/healthz', (_req, res) => {\n"
+                    "  res.json({ status: 'ok' });\n"
+                    "});\n"
+                    "\n"
+                    "router.get('/config', (_req, res) => {\n"
+                    "  res.json({\n"
+                    "    appName: process.env.APP_NAME || '$(params.app-name)',\n"
+                    "    appVersion: process.env.APP_VERSION || '',\n"
+                    "    deployTarget: process.env.DEPLOY_TARGET || 'stable'\n"
+                    "  });\n"
+                    "});\n"
+                    "\n"
+                    "router.get('/openapi.json', (_req, res) => {\n"
+                    "  res.json(openapi);\n"
+                    "});\n"
+                    "\n"
+                    "module.exports = router;\n"
+                )
+
+            server_js = repo / "server.js"
+            if not server_js.exists():
+                server_js.write_text(
+                    "const express = require('express');\n"
+                    "const cors = require('cors');\n"
+                    "const path = require('path');\n"
+                    "const fs = require('fs');\n"
+                    "\n"
+                    "const api = require('./bff/app');\n"
+                    "\n"
+                    "const app = express();\n"
+                    "const port = Number(process.env.PORT || 3000);\n"
+                    "const frontendRootCandidates = [\n"
+                    "  path.join(__dirname, 'frontend', 'dist'),\n"
+                    "  path.join(__dirname, 'frontend', 'build'),\n"
+                    "  path.join(__dirname, 'frontend', 'public'),\n"
+                    "  path.join(__dirname, 'frontend')\n"
+                    "];\n"
+                    "const frontendRoot = frontendRootCandidates.find((item) => fs.existsSync(item)) || path.join(__dirname, 'frontend');\n"
+                    "\n"
+                    "app.use(cors());\n"
+                    "app.use(express.json({ limit: '1mb' }));\n"
+                    "app.use(express.urlencoded({ extended: true }));\n"
+                    "\n"
+                    "app.get('/healthz', (_req, res) => {\n"
+                    "  res.json({ status: 'ok' });\n"
+                    "});\n"
+                    "\n"
+                    "app.use('/api', api);\n"
+                    "app.use(express.static(frontendRoot));\n"
+                    "\n"
+                    "app.get('*', (_req, res) => {\n"
+                    "  const indexFile = path.join(frontendRoot, 'index.html');\n"
+                    "  if (!fs.existsSync(indexFile)) {\n"
+                    "    return res.status(404).send('Missing frontend/index.html');\n"
+                    "  }\n"
+                    "  return res.sendFile(indexFile);\n"
+                    "});\n"
+                    "\n"
+                    "app.listen(port, '0.0.0.0', () => {\n"
+                    "  console.log(`Server listening on ${port}`);\n"
+                    "});\n"
+                )
+        else:
+            app_py = repo / "app.py"
+            requirements = repo / "requirements.txt"
+            if not app_py.exists() and not requirements.exists():
+                app_py.write_text(
+                    "from fastapi import FastAPI\n\n"
+                    "app = FastAPI()\n\n"
+                    "@app.get(\"/\")\n"
+                    "def root():\n"
+                    "    return {\"message\": \"ok\"}\n\n"
+                    "@app.get(\"/healthz\")\n"
+                    "def healthz():\n"
+                    "    return {\"status\": \"ok\"}\n"
+                )
+                requirements.write_text("fastapi\nuvicorn[standard]\n")
+
+        (repo / "skills" / "create_app.md").write_text(
+            "# create_app\n\n"
+            "Goal: generate a complete deployable application with clear structure and working files.\n\n"
+            "Rules:\n"
+            "- Create a runnable application, not placeholders.\n"
+            "- Include a Dockerfile.\n"
+            "- Respect the requested app type exactly.\n"
+            "- If the request needs data from another application in this platform, assume that application exposes or can expose an OpenAPI contract and design the integration around that contract.\n"
+            "- Keep the repository small and understandable.\n\n"
+            "Restrictions:\n"
+            "- For web apps, always use Node full-stack with `package.json`, `server.js`, `frontend/`, and `bff/`.\n"
+            "- For microservices, use `app.py` and `requirements.txt` at repository root.\n"
+            "- Avoid unrelated files and unnecessary dependencies.\n"
+        )
+        (repo / "skills" / "add_feature.md").write_text(
+            "# add_feature\n\n"
+            "Goal: extend the existing application without breaking current behavior.\n\n"
+            "Rules:\n"
+            "- Read the current project files first to understand the existing architecture, contracts, and runtime behavior.\n"
+            "- Read the recent commits relevant to the current branch and version before editing.\n"
+            "- Keep changes minimal and coherent.\n"
+            "- Preserve the current app type and deployability.\n"
+            "- If the feature integrates with another application in this platform, assume that application exposes or can expose an OpenAPI contract and use that as the integration contract.\n"
+            "- Update only the files needed for the requested feature.\n\n"
+            "Restrictions:\n"
+            "- Do not rewrite unrelated sections.\n"
+            "- Do not remove working behavior unless explicitly requested.\n"
+        )
+        (repo / "skills" / "bug_fix.md").write_text(
+            "# bug_fix\n\n"
+            "Goal: diagnose and fix the reported problem with the smallest safe change.\n\n"
+            "Rules:\n"
+            "- Read the current project files first to understand the architecture, contracts, and runtime behavior.\n"
+            "- Read the recent commits relevant to the current branch and version before editing.\n"
+            "- Identify the issue from the repository state and prompt.\n"
+            "- Keep the app deployable after the fix.\n"
+            "- If the bug involves another application in this platform, assume that application exposes or can expose an OpenAPI contract and reason about the integration using that contract.\n"
+            "- Limit edits to the files directly involved.\n\n"
+            "Restrictions:\n"
+            "- No speculative refactors.\n"
+            "- No unrelated wording or layout changes.\n"
+        )
+        marker = repo / "opencode" / "README.md"
+        marker.write_text("Runtime opencode configuration is mounted by the platform from ConfigMap opencode-config.\n")
+  volumes:
+    - name: opencode-config
+      configMap:
+        name: opencode-config
+---
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: run-opencode-factory
+  namespace: ci
+spec:
+  params:
+    - name: skill-type
+      type: string
+    - name: user-prompt
+      type: string
+    - name: app-type
+      type: string
+    - name: model
+      type: string
+      default: ""
+    - name: retry-existing
+      type: string
+      default: "false"
+  results:
+    - name: change-summary
+      description: Short markdown summary of the generated changes
+  workspaces:
+    - name: source
+  stepTemplate:
+    computeResources:
+      requests:
+        cpu: "500m"
+        memory: "512Mi"
+      limits:
+        cpu: "2"
+        memory: "1.5Gi"
+  steps:
+    - name: opencode
+      image: localhost:5000/opencode-runner-opencode:2
+      imagePullPolicy: IfNotPresent
+      env:
+        - name: GEMINI_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: gemini-api-key
+              key: api-key
+              optional: true
+        - name: OPENCODE_ZEN_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: opencode-zen-api-key
+              key: api-key
+              optional: true
+      volumeMounts:
+        - name: opencode-config
+          mountPath: /etc/opencode
+        - name: app-type-prompts
+          mountPath: /etc/app-type-prompts
+        - name: user-uploads
+          mountPath: /workspace/uploads
+      script: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        REPO_DIR="$(workspaces.source.path)"
+        export HOME=/tmp/opencode-home
+        mkdir -p "$HOME/.config/opencode"
+        cp /etc/opencode/opencode.json "$HOME/.config/opencode/opencode.json"
+        START_HEAD=$(git -C "$REPO_DIR" rev-parse HEAD 2>/dev/null || printf '')
+        git -C "$REPO_DIR" config user.name "AI App Factory"
+        git -C "$REPO_DIR" config user.email "ai-factory@gitea.local"
+
+        SKILL_FILE="$REPO_DIR/skills/$(params.skill-type).md"
+        PROMPT_FILE=/tmp/prompt.txt
+        TYPE_FILE=/etc/app-type-prompts/$(params.app-type).md
+        USER_PROMPT_FILE=/tmp/user-prompt.txt
+        OPENCODE_LOG=/tmp/opencode.log
+        SUMMARY_FILE=/tmp/change-summary.md
+        SUMMARY_WORKSPACE_FILE="$REPO_DIR/.ai-platform-change-summary.md"
+        MODEL="$(params.model)"
+
+        if [ "$(params.retry-existing)" = "true" ]; then
+          printf 'Retry mode enabled, skipping LLM generation and reusing existing branch contents.\n'
+          exit 0
+        fi
+
+        if [ -z "$MODEL" ]; then
+          if [ -n "${GEMINI_API_KEY:-}" ]; then
+            MODEL="gemini-openai/gemini-2.0-flash"
+          else
+            MODEL="local-llama/gemma"
+          fi
+        fi
+
+        printf 'Using model: %s\n' "$MODEL"
+        printf 'Repository dir: %s\n' "$REPO_DIR"
+        printf 'Working directory before run: %s\n' "$(pwd)"
+        printf 'Git status before run:\n'
+        git -C "$REPO_DIR" status --short || true
+
+        cat > "$USER_PROMPT_FILE" <<'EOF'
+        $(params.user-prompt)
+        EOF
+
+        if [ ! -f "$TYPE_FILE" ]; then
+          echo "Missing app type guidance file: $TYPE_FILE" >&2
+          exit 1
+        fi
+
+        {
+          cat "$SKILL_FILE"
+          printf '\n\n'
+          cat "$TYPE_FILE"
+          printf '\nRepository metadata:\n'
+          cat "$REPO_DIR/ai-platform.json"
+          printf '\n\nModify the repository files directly to satisfy this request:\n'
+          cat "$USER_PROMPT_FILE"
+          printf '\n'
+          printf '\nConstraints:\n'
+          printf -- '- Work only inside this repository.\n'
+          printf -- '- Keep the application deployable.\n'
+          printf -- '- Generate or modify source files only; do not build container images or package artifacts in this step.\n'
+          printf -- '- Do not add deploy-time commands that install application dependencies at container startup.\n'
+          printf -- '- If the repo is mostly empty, create the full app structure for the requested app type.\n'
+          printf -- '- Do not create Kubernetes manifests; those are generated later by the platform.\n'
+          printf -- '- Finish only after the working tree contains the required code changes.\n'
+          printf -- '- Do not ask the user follow-up questions. Choose the safest reasonable implementation and complete it.\n'
+          printf -- '- After finishing the file edits, print a concise markdown summary between the exact markers BEGIN_AI_PLATFORM_SUMMARY and END_AI_PLATFORM_SUMMARY.\n'
+          printf -- '- The summary must be short and no longer than 1500 characters total.\n'
+          printf -- '- The summary must list only the main changes and touched areas.\n'
+          printf -- '- Do not include tables.\n'
+          printf -- '- Do not include fenced code blocks.\n'
+          printf -- '- For microservices, include only a short list of the main endpoints and how to call them.\n'
+        } > "$PROMPT_FILE"
+
+        printf 'Running command: opencode run --dir %s --model %s --dangerously-skip-permissions <prompt:%s>\n' "$REPO_DIR" "$MODEL" "$PROMPT_FILE"
+        set +e
+        opencode run \
+          --dir "$REPO_DIR" \
+          --model "$MODEL" \
+          --dangerously-skip-permissions \
+          "$(cat "$PROMPT_FILE")" 2>&1 | tee "$OPENCODE_LOG"
+        OPENCODE_EXIT=${PIPESTATUS[0]}
+        set -e
+        printf 'opencode exit code: %s\n' "$OPENCODE_EXIT"
+        printf 'Git status after run:\n'
+        git -C "$REPO_DIR" status --short || true
+        if [ "$OPENCODE_EXIT" -ne 0 ]; then
+          exit "$OPENCODE_EXIT"
+        fi
+
+        END_HEAD=$(git -C "$REPO_DIR" rev-parse HEAD 2>/dev/null || printf '')
+        SUMMARY=$(awk '/BEGIN_AI_PLATFORM_SUMMARY/{flag=1;next}/END_AI_PLATFORM_SUMMARY/{flag=0}flag' "$OPENCODE_LOG" | sed '/^[[:space:]]*$/d' || true)
+        if [ -z "$SUMMARY" ]; then
+          SUMMARY='- Generated code changes but no structured summary was returned by the interpreter.'
+        fi
+        SUMMARY=$(python3 - <<'PY' "$SUMMARY"
+        import sys
+
+        text = sys.argv[1].strip()
+        text = "\n".join(line.rstrip() for line in text.splitlines())
+        limit = 1500
+        if len(text) > limit:
+            text = text[: limit - 3].rstrip() + "..."
+        print(text)
+        PY
+        )
+        printf '%s\n' "$SUMMARY" > "$SUMMARY_FILE"
+        if [ -z "$(git -C "$REPO_DIR" status --porcelain)" ] && [ "$START_HEAD" = "$END_HEAD" ]; then
+          echo "No source changes produced by opencode" >&2
+          exit 1
+        fi
+        cp "$SUMMARY_FILE" "$SUMMARY_WORKSPACE_FILE"
+        cp "$SUMMARY_FILE" "$(results.change-summary.path)"
+  volumes:
+    - name: opencode-config
+      configMap:
+        name: opencode-config
+    - name: app-type-prompts
+      configMap:
+        name: app-type-prompts
+    - name: user-uploads
+      hostPath:
+        path: /data/user-uploads
+        type: DirectoryOrCreate
+---
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: run-gemini-cli-factory
+  namespace: ci
+spec:
+  params:
+    - name: skill-type
+      type: string
+    - name: user-prompt
+      type: string
+    - name: app-type
+      type: string
+    - name: model
+      type: string
+      default: ""
+    - name: retry-existing
+      type: string
+      default: "false"
+  results:
+    - name: change-summary
+      description: Short markdown summary of the generated changes
+  workspaces:
+    - name: source
+  stepTemplate:
+    computeResources:
+      requests:
+        cpu: "500m"
+        memory: "512Mi"
+      limits:
+        cpu: "2"
+        memory: "1.5Gi"
+  steps:
+    - name: gemini
+      image: localhost:5000/opencode-runner-gemini-cli:1
+      imagePullPolicy: IfNotPresent
+      env:
+        - name: GEMINI_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: gemini-api-key
+              key: api-key
+              optional: true
+      volumeMounts:
+        - name: app-type-prompts
+          mountPath: /etc/app-type-prompts
+        - name: user-uploads
+          mountPath: /workspace/uploads
+      script: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        REPO_DIR="$(workspaces.source.path)"
+        export HOME=/tmp/gemini-home
+        mkdir -p "$HOME/.gemini"
+        START_HEAD=$(git -C "$REPO_DIR" rev-parse HEAD 2>/dev/null || printf '')
+        git -C "$REPO_DIR" config user.name "AI App Factory"
+        git -C "$REPO_DIR" config user.email "ai-factory@gitea.local"
+
+        if [ -z "${GEMINI_API_KEY:-}" ]; then
+          echo "GEMINI_API_KEY is required for gemini-cli" >&2
+          exit 1
+        fi
+
+        SKILL_FILE="$REPO_DIR/skills/$(params.skill-type).md"
+        PROMPT_FILE=/tmp/prompt.txt
+        TYPE_FILE=/etc/app-type-prompts/$(params.app-type).md
+        USER_PROMPT_FILE=/tmp/user-prompt.txt
+        GEMINI_LOG=/tmp/gemini.log
+        SUMMARY_FILE=/tmp/change-summary.md
+        SUMMARY_WORKSPACE_FILE="$REPO_DIR/.ai-platform-change-summary.md"
+        MODEL="$(params.model)"
+
+        if [ "$(params.retry-existing)" = "true" ]; then
+          printf 'Retry mode enabled, skipping LLM generation and reusing existing branch contents.\n'
+          exit 0
+        fi
+
+        if [ -z "$MODEL" ]; then
+          MODEL="gemini-2.5-flash"
+        fi
+
+        printf 'Using interpreter: gemini-cli\n'
+        printf 'Using model: %s\n' "$MODEL"
+
+        cat > "$USER_PROMPT_FILE" <<'EOF'
+        $(params.user-prompt)
+        EOF
+
+        if [ ! -f "$TYPE_FILE" ]; then
+          echo "Missing app type guidance file: $TYPE_FILE" >&2
+          exit 1
+        fi
+
+        {
+          cat "$SKILL_FILE"
+          printf '\n\n'
+          cat "$TYPE_FILE"
+          printf '\nRepository metadata:\n'
+          cat "$REPO_DIR/ai-platform.json"
+          printf '\n\nModify the repository files directly to satisfy this request:\n'
+          cat "$USER_PROMPT_FILE"
+          printf '\n'
+          printf '\nConstraints:\n'
+          printf -- '- Work only inside this repository.\n'
+          printf -- '- Keep the application deployable.\n'
+          printf -- '- Generate or modify source files only; do not build container images or package artifacts in this step.\n'
+          printf -- '- Do not add deploy-time commands that install application dependencies at container startup.\n'
+          printf -- '- If the repo is mostly empty, create the full app structure for the requested app type.\n'
+          printf -- '- Do not create Kubernetes manifests; those are generated later by the platform.\n'
+          printf -- '- Finish only after the working tree contains the required code changes.\n'
+          printf -- '- Do not ask the user follow-up questions. Choose the safest reasonable implementation and complete it.\n'
+          printf -- '- After finishing the file edits, print a concise markdown summary between the exact markers BEGIN_AI_PLATFORM_SUMMARY and END_AI_PLATFORM_SUMMARY.\n'
+          printf -- '- The summary must be short and no longer than 1500 characters total.\n'
+          printf -- '- The summary must list only the main changes and touched areas.\n'
+          printf -- '- Do not include tables.\n'
+          printf -- '- Do not include fenced code blocks.\n'
+          printf -- '- For microservices, include only a short list of the main endpoints and how to call them.\n'
+        } > "$PROMPT_FILE"
+
+        cd "$REPO_DIR"
+        npx -y @google/gemini-cli \
+          --model "$MODEL" \
+          --prompt "$(cat "$PROMPT_FILE")" \
+          --yolo 2>&1 | tee "$GEMINI_LOG"
+
+        END_HEAD=$(git -C "$REPO_DIR" rev-parse HEAD 2>/dev/null || printf '')
+        SUMMARY=$(awk '/BEGIN_AI_PLATFORM_SUMMARY/{flag=1;next}/END_AI_PLATFORM_SUMMARY/{flag=0}flag' "$GEMINI_LOG" | sed '/^[[:space:]]*$/d' || true)
+        if [ -z "$SUMMARY" ]; then
+          SUMMARY='- Generated code changes but no structured summary was returned by the interpreter.'
+        fi
+        SUMMARY=$(python3 - <<'PY' "$SUMMARY"
+        import sys
+
+        text = sys.argv[1].strip()
+        text = "\n".join(line.rstrip() for line in text.splitlines())
+        limit = 1500
+        if len(text) > limit:
+            text = text[: limit - 3].rstrip() + "..."
+        print(text)
+        PY
+        )
+        printf '%s\n' "$SUMMARY" > "$SUMMARY_FILE"
+        if [ -z "$(git -C "$REPO_DIR" status --porcelain)" ] && [ "$START_HEAD" = "$END_HEAD" ]; then
+          echo "No source changes produced by gemini-cli" >&2
+          exit 1
+        fi
+        cp "$SUMMARY_FILE" "$SUMMARY_WORKSPACE_FILE"
+        cp "$SUMMARY_FILE" "$(results.change-summary.path)"
+  volumes:
+    - name: app-type-prompts
+      configMap:
+        name: app-type-prompts
+    - name: user-uploads
+      hostPath:
+        path: /data/user-uploads
+        type: DirectoryOrCreate
+---
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: validate-generated-app-layout
+  namespace: ci
+spec:
+  workspaces:
+    - name: source
+  stepTemplate:
+    computeResources:
+      requests:
+        cpu: "100m"
+        memory: "128Mi"
+      limits:
+        cpu: "500m"
+        memory: "512Mi"
+  steps:
+    - name: validate
+      image: python:3.12-alpine
+      script: |
+        #!/usr/bin/env python3
+        import json
+        from pathlib import Path
+        import sys
+
+        repo = Path("$(workspaces.source.path)")
+        data = json.loads((repo / "ai-platform.json").read_text())
+        app_type = data["app_type"]
+
+        if app_type == "web":
+            required = [repo / "package.json", repo / "server.js", repo / "frontend", repo / "bff"]
+            if all(path.exists() for path in required):
+                sys.exit(0)
+            print("Web app layout not found. Expected package.json, server.js, frontend/, and bff/ at repository root.", file=sys.stderr)
+            sys.exit(1)
+
+        if (repo / "app.py").exists() and (repo / "requirements.txt").exists():
+            sys.exit(0)
+        print("Microservice layout not found. Expected app.py and requirements.txt at repository root.", file=sys.stderr)
+        sys.exit(1)
+---
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: annotate-pipelinerun-summary
+  namespace: ci
+spec:
+  params:
+    - name: change-summary
+      type: string
+      default: ""
+    - name: pipelinerun-name
+      type: string
+  stepTemplate:
+    computeResources:
+      requests:
+        cpu: "100m"
+        memory: "128Mi"
+      limits:
+        cpu: "500m"
+        memory: "512Mi"
+  steps:
+    - name: annotate
+      image: python:3.12-alpine
+      script: |
+        #!/bin/sh
+        set -eu
+        apk add --no-cache kubectl >/dev/null
+        SUMMARY_FILE=/tmp/change-summary.txt
+        cat > "$SUMMARY_FILE" <<'EOF'
+        $(params.change-summary)
+        EOF
+        PAYLOAD=$(python3 - <<'PY' "$SUMMARY_FILE"
+        import json, pathlib, sys
+
+        summary = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").strip()
+        print(json.dumps({
+            "metadata": {
+                "annotations": {
+                    "ai-platform/change-summary": summary,
+                    "ai-platform/change-summary-format": "markdown",
+                }
+            }
+        }))
+        PY
+        )
+        kubectl -n ci patch pipelinerun "$(params.pipelinerun-name)" --type merge -p "$PAYLOAD"
+---
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: generate-app-manifests
+  namespace: ci
+spec:
+  params:
+    - name: generated-namespace
+      type: string
+    - name: host-suffix
+      type: string
+    - name: version
+      type: string
+      default: ""
+  workspaces:
+    - name: source
+  stepTemplate:
+    computeResources:
+      requests:
+        cpu: "100m"
+        memory: "128Mi"
+      limits:
+        cpu: "500m"
+        memory: "512Mi"
+  steps:
+    - name: manifests
+      image: python:3.12-alpine
+      script: |
+        #!/usr/bin/env python3
+        import json
+        from pathlib import Path
+
+        repo = Path("$(workspaces.source.path)")
+        data = json.loads((repo / "ai-platform.json").read_text())
+        app_name = data["app_name"]
+        app_type = data["app_type"]
+        
+        version = "$(params.version)"
+        if version:
+            resource_name = f"{app_name}-{version}"
+            host = f"{resource_name}.$(params.host-suffix)"
+        else:
+            resource_name = app_name
+            host = f"{app_name}.$(params.host-suffix)"
+            
+        ns = "$(params.generated-namespace)"
+        deploy_dir = repo / "deploy"
+        deploy_dir.mkdir(exist_ok=True)
+
+        if app_type == "web":
+            deploy_target = "preview" if version else "stable"
+            lines = [
+                "apiVersion: apps/v1",
+                "kind: Deployment",
+                "metadata:",
+                f"  name: {resource_name}",
+                f"  namespace: {ns}",
+                "spec:",
+                "  replicas: 1",
+                "  selector:",
+                "    matchLabels:",
+                f"      app: {resource_name}",
+                "  template:",
+                "    metadata:",
+                "      labels:",
+                f"        app: {resource_name}",
+                "    spec:",
+                "      containers:",
+                "        - name: web",
+                "          image: __APP_IMAGE__",
+                "          imagePullPolicy: Always",
+                "          env:",
+                f"            - name: APP_NAME\n              value: \"{app_name}\"",
+                f"            - name: APP_VERSION\n              value: \"{version}\"",
+                f"            - name: DEPLOY_TARGET\n              value: \"{deploy_target}\"",
+                f"            - name: APP_BASE_URL\n              value: \"http://{host}\"",
+                f"            - name: APP_STABLE_URL\n              value: \"http://{app_name}.$(params.host-suffix)\"",
+                "            - name: PORT\n              value: \"3000\"",
+                "            - name: NODE_ENV\n              value: production",
+                "          ports:",
+                "            - containerPort: 3000",
+                "          resources:",
+                "            requests:",
+                "              cpu: \"100m\"",
+                "              memory: \"128Mi\"",
+                "            limits:",
+                "              cpu: \"500m\"",
+                "              memory: \"512Mi\"",
+                "          readinessProbe:",
+                "            httpGet:",
+                "              path: /healthz",
+                "              port: 3000",
+                "            initialDelaySeconds: 10",
+                "            periodSeconds: 10",
+                "          livenessProbe:",
+                "            httpGet:",
+                "              path: /healthz",
+                "              port: 3000",
+                "            initialDelaySeconds: 20",
+                "            periodSeconds: 15",
+                "          volumeMounts:",
+                "            - name: user-uploads",
+                "              mountPath: /workspace/uploads",
+                "      volumes:",
+                "        - name: user-uploads",
+                "          hostPath:",
+                "            path: /data/user-uploads",
+                "            type: DirectoryOrCreate",
+                "---",
+                "apiVersion: v1",
+                "kind: Service",
+                "metadata:",
+                f"  name: {resource_name}",
+                f"  namespace: {ns}",
+                "spec:",
+                "  selector:",
+                f"    app: {resource_name}",
+                "  ports:",
+                "    - port: 80",
+                "      targetPort: 3000",
+                "---",
+                "apiVersion: networking.k8s.io/v1",
+                "kind: Ingress",
+                "metadata:",
+                f"  name: {resource_name}",
+                f"  namespace: {ns}",
+                "spec:",
+                "  ingressClassName: nginx",
+                "  rules:",
+                f"    - host: {host}",
+                "      http:",
+                "        paths:",
+                "          - path: /",
+                "            pathType: Prefix",
+                "            backend:",
+                "              service:",
+                f"                name: {resource_name}",
+                "                port:",
+                "                  number: 80",
+            ]
+        else:
+            lines = [
+                "apiVersion: apps/v1",
+                "kind: Deployment",
+                "metadata:",
+                f"  name: {resource_name}",
+                f"  namespace: {ns}",
+                "spec:",
+                "  replicas: 1",
+                "  selector:",
+                "    matchLabels:",
+                f"      app: {resource_name}",
+                "  template:",
+                "    metadata:",
+                "      labels:",
+                f"        app: {resource_name}",
+                "    spec:",
+                "      containers:",
+                "        - name: api",
+                "          image: __APP_IMAGE__",
+                "          imagePullPolicy: Always",
+                "          ports:",
+                "            - containerPort: 8000",
+                "          resources:",
+                "            requests:",
+                "              cpu: \"100m\"",
+                "              memory: \"128Mi\"",
+                "            limits:",
+                "              cpu: \"500m\"",
+                "              memory: \"512Mi\"",
+                "          readinessProbe:",
+                "            httpGet:",
+                "              path: /healthz",
+                "              port: 8000",
+                "            initialDelaySeconds: 10",
+                "            periodSeconds: 10",
+                "          livenessProbe:",
+                "            httpGet:",
+                "              path: /healthz",
+                "              port: 8000",
+                "            initialDelaySeconds: 20",
+                "            periodSeconds: 15",
+                "          volumeMounts:",
+                "            - name: user-uploads",
+                "              mountPath: /workspace/uploads",
+                "      volumes:",
+                "        - name: user-uploads",
+                "          hostPath:",
+                "            path: /data/user-uploads",
+                "            type: DirectoryOrCreate",
+                "---",
+                "apiVersion: v1",
+                "kind: Service",
+                "metadata:",
+                f"  name: {resource_name}",
+                f"  namespace: {ns}",
+                "spec:",
+                "  selector:",
+                f"    app: {resource_name}",
+                "  ports:",
+                "    - port: 80",
+                "      targetPort: 8000",
+                "---",
+                "apiVersion: networking.k8s.io/v1",
+                "kind: Ingress",
+                "metadata:",
+                f"  name: {resource_name}",
+                f"  namespace: {ns}",
+                "spec:",
+                "  ingressClassName: nginx",
+                "  rules:",
+                f"    - host: {host}",
+                "      http:",
+                "        paths:",
+                "          - path: /",
+                "            pathType: Prefix",
+                "            backend:",
+                "              service:",
+                f"                name: {resource_name}",
+                "                port:",
+                "                  number: 80",
+            ]
+
+
+        (deploy_dir / "generated.yaml").write_text("\n".join(lines) + "\n")
+---
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: build-generated-app-image
+  namespace: ci
+spec:
+  params:
+    - name: image-reference
+      type: string
+  results:
+    - name: image-reference
+      description: Built application image reference
+  workspaces:
+    - name: source
+  stepTemplate:
+    computeResources:
+      requests:
+        cpu: "250m"
+        memory: "256Mi"
+      limits:
+        cpu: "1"
+        memory: "1Gi"
+  steps:
+    - name: write-dockerfile
+      image: python:3.12-alpine
+      script: |
+        #!/usr/bin/env python3
+        import json
+        from pathlib import Path
+
+        repo = Path("$(workspaces.source.path)")
+        data = json.loads((repo / "ai-platform.json").read_text())
+        app_type = data["app_type"]
+        dockerfile = repo / ".tekton-app.Dockerfile"
+
+        if app_type == "web":
+            if not (repo / "package.json").exists() or not (repo / "server.js").exists():
+                raise SystemExit("Unsupported web layout for image build. Expected package.json and server.js at repository root.")
+            lines = [
+                "FROM node:22-alpine",
+                "WORKDIR /app",
+                "RUN corepack enable",
+                "COPY . .",
+                "RUN if [ -f pnpm-lock.yaml ]; then corepack prepare pnpm@latest --activate && pnpm install --frozen-lockfile; elif [ -f yarn.lock ]; then corepack prepare yarn@stable --activate && yarn install --frozen-lockfile; elif [ -f package-lock.json ]; then npm ci; else npm install; fi",
+                "RUN node -e \"const fs=require('fs');const pkg=JSON.parse(fs.readFileSync('package.json','utf8'));process.exit(pkg.scripts&&pkg.scripts.build?0:1)\" && if [ -f pnpm-lock.yaml ]; then corepack prepare pnpm@latest --activate && pnpm build; elif [ -f yarn.lock ]; then corepack prepare yarn@stable --activate && yarn build; else npm run build; fi || true",
+                "ENV NODE_ENV=production",
+                "ENV PORT=3000",
+                "EXPOSE 3000",
+                "CMD [\"node\", \"server.js\"]",
+            ]
+        else:
+            lines = [
+                "FROM python:3.12-slim",
+                "WORKDIR /app",
+                "COPY requirements.txt ./requirements.txt",
+                "RUN pip install --no-cache-dir -r requirements.txt",
+                "COPY app.py ./app.py",
+                "EXPOSE 8000",
+                'CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000"]',
+            ]
+
+        dockerfile.write_text("\n".join(lines) + "\n")
+    - name: build-and-push
+      image: gcr.io/kaniko-project/executor:latest
+      args:
+        - --dockerfile=$(workspaces.source.path)/.tekton-app.Dockerfile
+        - --context=dir://$(workspaces.source.path)
+        - --destination=$(params.image-reference)
+        - --insecure
+        - --skip-tls-verify
+        - --insecure-registry=local-registry.ci.svc.cluster.local:5000
+        - --cache=false
+    - name: write-result
+      image: bash:5.2.37
+      script: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        printf '%s' '$(params.image-reference)' > '$(results.image-reference.path)'
+---
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: commit-push-tag-factory
+  namespace: ci
+spec:
+  params:
+    - name: repo-owner
+      type: string
+    - name: repo-name
+      type: string
+    - name: revision
+      type: string
+      default: main
+    - name: base-revision
+      type: string
+      default: main
+    - name: skill-type
+      type: string
+    - name: create-pr
+      type: string
+      default: "false"
+    - name: retry-existing
+      type: string
+      default: "false"
+    - name: version
+      type: string
+      default: ""
+    - name: existing-version
+      type: string
+      default: ""
+  results:
+    - name: version
+      description: Generated version and git tag
+  workspaces:
+    - name: source
+  stepTemplate:
+    computeResources:
+      requests:
+        cpu: "100m"
+        memory: "128Mi"
+      limits:
+        cpu: "500m"
+        memory: "512Mi"
+  steps:
+    - name: commit
+      image: alpine/git:2.47.2
+      env:
+        - name: GITEA_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: gitea-basic-auth
+              key: username
+        - name: GITEA_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: gitea-basic-auth
+              key: password
+        - name: GITEA_EMAIL
+          valueFrom:
+            secretKeyRef:
+              name: gitea-basic-auth
+              key: email
+      script: |
+        #!/bin/sh
+        set -eu
+        apk add --no-cache curl jq ripgrep >/dev/null
+        cd "$(workspaces.source.path)"
+        SUMMARY_FILE="$(workspaces.source.path)/.ai-platform-change-summary.md"
+        git config user.name "$GITEA_USERNAME"
+        git config user.email "$GITEA_EMAIL"
+        git remote set-url origin "http://${GITEA_USERNAME}:${GITEA_PASSWORD}@gitea-http.gitea.svc.cluster.local:3000/$(params.repo-owner)/$(params.repo-name).git"
+        REMOTE_HEAD=$(git ls-remote origin "refs/heads/$(params.revision)" | awk '{print $1}')
+        LOCAL_HEAD=$(git rev-parse HEAD 2>/dev/null || true)
+        if [ -z "$(git status --porcelain)" ]; then
+          if [ "$(params.retry-existing)" = "true" ] && [ -n "$(params.existing-version)" ]; then
+            printf '%s' "$(params.existing-version)" > "$(results.version.path)"
+            exit 0
+          fi
+          if [ -n "$REMOTE_HEAD" ] && [ "$REMOTE_HEAD" = "$LOCAL_HEAD" ]; then
+            echo "No source changes produced by app factory" >&2
+            exit 1
+          fi
+        else
+          SUMMARY_TEXT=""
+          if [ -f "$SUMMARY_FILE" ]; then
+            SUMMARY_TEXT=$(cat "$SUMMARY_FILE")
+          fi
+          COMMIT_SUBJECT=$(printf '%s\n' "$SUMMARY_TEXT" | sed -E 's/^[#*`\-[:space:]]+//' | grep -m1 -v '^$' | cut -c1-72 || true)
+          if [ -z "$COMMIT_SUBJECT" ]; then
+            COMMIT_SUBJECT="Apply AI-generated application update"
+          fi
+          git add -A
+          git reset -- .ai-platform-change-summary.md >/dev/null 2>&1 || true
+          if [ -n "$SUMMARY_TEXT" ]; then
+            git commit -m "$COMMIT_SUBJECT" -m "$SUMMARY_TEXT"
+          else
+            git commit -m "$COMMIT_SUBJECT"
+          fi
+          LOCAL_HEAD=$(git rev-parse HEAD 2>/dev/null || true)
+        fi
+        BASE_REF="$REMOTE_HEAD"
+        if [ -z "$BASE_REF" ]; then
+          BASE_REF=$(git hash-object -t tree /dev/null)
+        fi
+        CHANGED_FILES=$(git diff --name-only "$BASE_REF" HEAD || true)
+        MEANINGFUL_FILES=$(printf '%s\n' "$CHANGED_FILES" | rg -v '^(ai-platform.json|deploy/generated.yaml|opencode/README.md)$' || true)
+        if [ -z "$MEANINGFUL_FILES" ]; then
+          echo "Only platform-managed files changed; application source was not updated" >&2
+          exit 1
+        fi
+        git push origin "$(params.revision)"
+        if [ "$(params.create-pr)" = "true" ]; then
+          curl -sS -u "$GITEA_USERNAME:$GITEA_PASSWORD" \
+            -H 'Content-Type: application/json' \
+            -X POST \
+            "http://gitea-http.gitea.svc.cluster.local:3000/api/v1/repos/$(params.repo-owner)/$(params.repo-name)/pulls" \
+            -d "{\"base\":\"$(params.base-revision)\",\"head\":\"$(params.revision)\",\"title\":\"AI $(params.skill-type) for $(params.repo-name)\",\"body\":\"Preview generated by AI App Factory. Review the preview deployment before promoting to stable.\"}" >/tmp/pr-response.json || true
+        fi
+        RESULT_VERSION="$(params.version)"
+        if [ -z "$RESULT_VERSION" ]; then
+          RESULT_VERSION="v$(date +%Y%m%d-%H%M%S)"
+        fi
+        printf '%s' "$RESULT_VERSION" > "$(results.version.path)"
+---
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: push-stable-git-tag
+  namespace: ci
+spec:
+  params:
+    - name: repo-owner
+      type: string
+    - name: repo-name
+      type: string
+    - name: version
+      type: string
+  workspaces:
+    - name: source
+  stepTemplate:
+    computeResources:
+      requests:
+        cpu: "100m"
+        memory: "128Mi"
+      limits:
+        cpu: "500m"
+        memory: "512Mi"
+  steps:
+    - name: tag
+      image: alpine/git:2.47.2
+      env:
+        - name: GITEA_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: gitea-basic-auth
+              key: username
+        - name: GITEA_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: gitea-basic-auth
+              key: password
+      script: |
+        #!/bin/sh
+        set -eu
+        TAG="$(params.version)"
+        if [ -z "$TAG" ]; then
+          echo "Stable tag version is required" >&2
+          exit 1
+        fi
+        cd "$(workspaces.source.path)"
+        git remote set-url origin "http://${GITEA_USERNAME}:${GITEA_PASSWORD}@gitea-http.gitea.svc.cluster.local:3000/$(params.repo-owner)/$(params.repo-name).git"
+        if ! git rev-parse -q --verify "refs/tags/$TAG" >/dev/null 2>&1; then
+          git tag "$TAG"
+        fi
+        if ! git ls-remote --tags origin "refs/tags/$TAG" | grep -q .; then
+          git push origin "$TAG"
+        fi
+---
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: revert-latest-commit-preview
+  namespace: ci
+spec:
+  params:
+    - name: repo-owner
+      type: string
+    - name: repo-name
+      type: string
+    - name: revision
+      type: string
+  workspaces:
+    - name: source
+  stepTemplate:
+    computeResources:
+      requests:
+        cpu: "100m"
+        memory: "128Mi"
+      limits:
+        cpu: "500m"
+        memory: "512Mi"
+  steps:
+    - name: revert
+      image: alpine/git:2.47.2
+      env:
+        - name: GITEA_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: gitea-basic-auth
+              key: username
+        - name: GITEA_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: gitea-basic-auth
+              key: password
+        - name: GITEA_EMAIL
+          valueFrom:
+            secretKeyRef:
+              name: gitea-basic-auth
+              key: email
+      script: |
+        #!/bin/sh
+        set -eu
+        cd "$(workspaces.source.path)"
+        git config user.name "$GITEA_USERNAME"
+        git config user.email "$GITEA_EMAIL"
+        git remote set-url origin "http://${GITEA_USERNAME}:${GITEA_PASSWORD}@gitea-http.gitea.svc.cluster.local:3000/$(params.repo-owner)/$(params.repo-name).git"
+        git fetch origin "$(params.revision)"
+        git checkout -B "$(params.revision)" FETCH_HEAD
+        if ! git rev-parse HEAD^ >/dev/null 2>&1; then
+          echo "Preview branch has no previous commit to revert to" >&2
+          exit 1
+        fi
+        git revert --no-edit HEAD
+        git push origin "$(params.revision)"
+---
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: deploy-generated-app
+  namespace: ci
+spec:
+  params:
+    - name: generated-namespace
+      type: string
+    - name: host-suffix
+      type: string
+    - name: deploy-target
+      type: string
+      default: stable
+    - name: app-name
+      type: string
+    - name: version
+      type: string
+      default: ""
+    - name: image-reference
+      type: string
+      default: ""
+  results:
+    - name: app-url
+      description: Deployed application URL
+  workspaces:
+    - name: source
+  stepTemplate:
+    computeResources:
+      requests:
+        cpu: "100m"
+        memory: "128Mi"
+      limits:
+        cpu: "500m"
+        memory: "512Mi"
+  steps:
+    - name: deploy
+      image: bitnami/kubectl:latest
+      script: |
+        #!/bin/sh
+        set -eu
+        REPO_DIR="$(workspaces.source.path)"
+        APP_NAME="$(params.app-name)"
+        APP_TYPE=""
+        NAMESPACE="$(params.generated-namespace)"
+        DEPLOY_TARGET="$(params.deploy-target)"
+        VERSION="$(params.version)"
+        RESOURCE_NAME="$APP_NAME"
+        APP_URL="http://${APP_NAME}.$(params.host-suffix)"
+        MANIFEST_FILE="$REPO_DIR/deploy/generated.yaml"
+        IMAGE_REFERENCE='$(params.image-reference)'
+
+        if [ "$DEPLOY_TARGET" != "stable" ] || [ -z "$VERSION" ]; then
+          APP_TYPE=$(sed -n 's/.*"app_type": "\([^"]*\)".*/\1/p' "$REPO_DIR/ai-platform.json")
+        fi
+
+        case "$IMAGE_REFERENCE" in
+          local-registry.ci.svc.cluster.local:5000/*)
+            IMAGE_REFERENCE="localhost:5000/${IMAGE_REFERENCE#local-registry.ci.svc.cluster.local:5000/}"
+            ;;
+        esac
+
+        if [ "$DEPLOY_TARGET" = "preview" ]; then
+          if [ -z "$VERSION" ]; then
+            VERSION="preview"
+          fi
+          RESOURCE_NAME="${APP_NAME}-${VERSION}"
+          APP_URL="http://${APP_NAME}-${VERSION}.$(params.host-suffix)"
+
+          sed \
+            -e "s/name: ${APP_NAME}$/name: ${RESOURCE_NAME}/g" \
+            -e "s/app: ${APP_NAME}$/app: ${RESOURCE_NAME}/g" \
+            "$REPO_DIR/deploy/generated.yaml" > /tmp/generated-preview.yaml
+          MANIFEST_FILE=/tmp/generated-preview.yaml
+        elif [ "$DEPLOY_TARGET" = "stable" ] && [ -n "$VERSION" ]; then
+          # Intelligent promotion: first promote creates stable ingress, later promotes update it.
+          RESOURCE_NAME="${APP_NAME}-${VERSION}"
+          APP_URL="http://${APP_NAME}.$(params.host-suffix)"
+          if ! kubectl -n "$NAMESPACE" get service "$RESOURCE_NAME" >/dev/null 2>&1; then
+            echo "Approved preview service not found: $RESOURCE_NAME" >&2
+            exit 1
+          fi
+          if kubectl -n "$NAMESPACE" get ingress "$APP_NAME" >/dev/null 2>&1; then
+            echo "Updating stable ingress to approved preview service $RESOURCE_NAME"
+          else
+            echo "First promote for $APP_NAME: creating stable ingress pointing to $RESOURCE_NAME"
+          fi
+          printf 'apiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: %s\n  namespace: %s\nspec:\n  ingressClassName: nginx\n  rules:\n  - host: %s\n    http:\n      paths:\n      - path: /\n        pathType: Prefix\n        backend:\n          service:\n            name: %s\n            port:\n              number: 80\n' "$APP_NAME" "$NAMESPACE" "${APP_NAME}.$(params.host-suffix)" "$RESOURCE_NAME" > /tmp/promote-ingress.yaml
+          MANIFEST_FILE=/tmp/promote-ingress.yaml
+        fi
+
+        kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -f -
+
+        if [ -n "$IMAGE_REFERENCE" ] && [ "$DEPLOY_TARGET" != "stable" -o -z "$VERSION" ]; then
+          sed "s|__APP_IMAGE__|$IMAGE_REFERENCE|g" "$MANIFEST_FILE" > /tmp/generated-with-image.yaml
+          MANIFEST_FILE=/tmp/generated-with-image.yaml
+        fi
+
+        kubectl apply -f "$MANIFEST_FILE"
+        if [ -n "$IMAGE_REFERENCE" ] && [ "$DEPLOY_TARGET" != "stable" -o -z "$VERSION" ]; then
+          REDEPLOYED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          kubectl -n "$NAMESPACE" patch deployment "$RESOURCE_NAME" --type merge -p "{\"spec\":{\"template\":{\"metadata\":{\"annotations\":{\"ai-platform/redeployed-at\":\"$REDEPLOYED_AT\"}}}}}"
+        fi
+        kubectl -n "$NAMESPACE" rollout status deployment/"$RESOURCE_NAME" --timeout=10m
+        printf '%s' "$APP_URL" > "$(results.app-url.path)"
+---
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: ai-app-factory
+  namespace: ci
+spec:
+  params:
+    - name: repo-owner
+      type: string
+      default: admin
+    - name: repo-name
+      type: string
+    - name: revision
+      type: string
+      default: main
+    - name: base-revision
+      type: string
+      default: main
+    - name: skill-type
+      type: string
+      default: create_app
+    - name: app-type
+      type: string
+      default: web
+    - name: app-name
+      type: string
+    - name: user-prompt
+      type: string
+    - name: host-suffix
+      type: string
+    - name: generated-namespace
+      type: string
+      default: generated-apps
+    - name: deploy-target
+      type: string
+      default: stable
+    - name: create-pr
+      type: string
+      default: "false"
+    - name: version
+      type: string
+      default: ""
+    - name: model
+      type: string
+      default: ""
+    - name: interpreter
+      type: string
+      default: gemini-cli
+    - name: retry-existing
+      type: string
+      default: "false"
+    - name: existing-version
+      type: string
+      default: ""
+    - name: image-registry
+      type: string
+      default: local-registry.ci.svc.cluster.local:5000
+  workspaces:
+    - name: source
+  results:
+    - name: app-url
+      value: $(tasks.deploy.results.app-url)
+    - name: version
+      value: $(tasks.commit.results.version)
+  tasks:
+    - name: init
+      taskRef:
+        name: init-gitea-worktree
+      params:
+        - name: repo-owner
+          value: $(params.repo-owner)
+        - name: repo-name
+          value: $(params.repo-name)
+        - name: revision
+          value: $(params.revision)
+        - name: base-revision
+          value: $(params.base-revision)
+      workspaces:
+        - name: source
+          workspace: source
+    - name: seed
+      runAfter:
+        - init
+      taskRef:
+        name: seed-app-factory-files
+      params:
+        - name: app-name
+          value: $(params.app-name)
+        - name: app-type
+          value: $(params.app-type)
+        - name: host-suffix
+          value: $(params.host-suffix)
+        - name: version
+          value: $(params.version)
+      workspaces:
+        - name: source
+          workspace: source
+    - name: gen-op
+      runAfter:
+        - seed
+      taskRef:
+        name: run-opencode-factory
+      when:
+        - input: $(params.interpreter)
+          operator: in
+          values: ["opencode"]
+      params:
+        - name: skill-type
+          value: $(params.skill-type)
+        - name: user-prompt
+          value: $(params.user-prompt)
+        - name: app-type
+          value: $(params.app-type)
+        - name: model
+          value: $(params.model)
+        - name: retry-existing
+          value: $(params.retry-existing)
+      workspaces:
+        - name: source
+          workspace: source
+    - name: gen-gem
+      runAfter:
+        - seed
+      taskRef:
+        name: run-gemini-cli-factory
+      when:
+        - input: $(params.interpreter)
+          operator: in
+          values: ["gemini-cli"]
+      params:
+        - name: skill-type
+          value: $(params.skill-type)
+        - name: user-prompt
+          value: $(params.user-prompt)
+        - name: app-type
+          value: $(params.app-type)
+        - name: model
+          value: $(params.model)
+        - name: retry-existing
+          value: $(params.retry-existing)
+      workspaces:
+        - name: source
+          workspace: source
+    - name: validate
+      runAfter:
+        - gen-op
+        - gen-gem
+      taskRef:
+        name: validate-generated-app-layout
+      workspaces:
+        - name: source
+          workspace: source
+    - name: manifests
+      runAfter:
+        - validate
+      taskRef:
+        name: generate-app-manifests
+      params:
+        - name: generated-namespace
+          value: $(params.generated-namespace)
+        - name: host-suffix
+          value: $(params.host-suffix)
+        - name: version
+          value: $(params.version)
+      workspaces:
+        - name: source
+          workspace: source
+    - name: commit
+      runAfter:
+        - manifests
+      taskRef:
+        name: commit-push-tag-factory
+      params:
+        - name: repo-owner
+          value: $(params.repo-owner)
+        - name: repo-name
+          value: $(params.repo-name)
+        - name: revision
+          value: $(params.revision)
+        - name: base-revision
+          value: $(params.base-revision)
+        - name: skill-type
+          value: $(params.skill-type)
+        - name: create-pr
+          value: $(params.create-pr)
+        - name: retry-existing
+          value: $(params.retry-existing)
+        - name: version
+          value: $(params.version)
+        - name: existing-version
+          value: $(params.existing-version)
+      workspaces:
+        - name: source
+          workspace: source
+    - name: build-image
+      runAfter:
+        - commit
+      taskRef:
+        name: build-generated-app-image
+      params:
+        - name: image-reference
+          value: $(params.image-registry)/generated-apps/$(params.app-name):$(tasks.commit.results.version)
+      workspaces:
+        - name: source
+          workspace: source
+    - name: deploy
+      runAfter:
+        - build-image
+      taskRef:
+        name: deploy-generated-app
+      params:
+        - name: generated-namespace
+          value: $(params.generated-namespace)
+        - name: host-suffix
+          value: $(params.host-suffix)
+        - name: deploy-target
+          value: $(params.deploy-target)
+        - name: version
+          value: $(params.version)
+        - name: app-name
+          value: $(params.app-name)
+        - name: image-reference
+          value: $(tasks.build-image.results.image-reference)
+      workspaces:
+        - name: source
+          workspace: source
+---
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: ai-app-undo
+  namespace: ci
+spec:
+  params:
+    - name: repo-owner
+      type: string
+      default: admin
+    - name: repo-name
+      type: string
+    - name: revision
+      type: string
+    - name: base-revision
+      type: string
+      default: main
+    - name: app-name
+      type: string
+    - name: host-suffix
+      type: string
+    - name: generated-namespace
+      type: string
+      default: generated-apps
+    - name: deploy-target
+      type: string
+      default: preview
+    - name: version
+      type: string
+      default: ""
+    - name: image-registry
+      type: string
+      default: local-registry.ci.svc.cluster.local:5000
+  workspaces:
+    - name: source
+  results:
+    - name: app-url
+      value: $(tasks.deploy.results.app-url)
+  tasks:
+    - name: init
+      taskRef:
+        name: init-gitea-worktree
+      params:
+        - name: repo-owner
+          value: $(params.repo-owner)
+        - name: repo-name
+          value: $(params.repo-name)
+        - name: revision
+          value: $(params.revision)
+        - name: base-revision
+          value: $(params.base-revision)
+      workspaces:
+        - name: source
+          workspace: source
+    - name: undo
+      runAfter:
+        - init
+      taskRef:
+        name: revert-latest-commit-preview
+      params:
+        - name: repo-owner
+          value: $(params.repo-owner)
+        - name: repo-name
+          value: $(params.repo-name)
+        - name: revision
+          value: $(params.revision)
+      workspaces:
+        - name: source
+          workspace: source
+    - name: manifests
+      runAfter:
+        - undo
+      taskRef:
+        name: generate-app-manifests
+      params:
+        - name: generated-namespace
+          value: $(params.generated-namespace)
+        - name: host-suffix
+          value: $(params.host-suffix)
+        - name: version
+          value: $(params.version)
+      workspaces:
+        - name: source
+          workspace: source
+    - name: build-image
+      runAfter:
+        - manifests
+      taskRef:
+        name: build-generated-app-image
+      params:
+        - name: image-reference
+          value: $(params.image-registry)/generated-apps/$(params.app-name):$(params.version)
+      workspaces:
+        - name: source
+          workspace: source
+    - name: deploy
+      runAfter:
+        - build-image
+      taskRef:
+        name: deploy-generated-app
+      params:
+        - name: generated-namespace
+          value: $(params.generated-namespace)
+        - name: host-suffix
+          value: $(params.host-suffix)
+        - name: deploy-target
+          value: $(params.deploy-target)
+        - name: version
+          value: $(params.version)
+        - name: app-name
+          value: $(params.app-name)
+        - name: image-reference
+          value: $(tasks.build-image.results.image-reference)
+      workspaces:
+        - name: source
+          workspace: source
+---
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: ai-app-promote
+  namespace: ci
+spec:
+  params:
+    - name: repo-owner
+      type: string
+      default: admin
+    - name: repo-name
+      type: string
+    - name: revision
+      type: string
+      default: main
+    - name: base-revision
+      type: string
+      default: main
+    - name: app-name
+      type: string
+    - name: host-suffix
+      type: string
+    - name: generated-namespace
+      type: string
+      default: generated-apps
+    - name: deploy-target
+      type: string
+      default: stable
+    - name: version
+      type: string
+      default: ""
+  workspaces:
+    - name: source
+  results:
+    - name: app-url
+      value: $(tasks.deploy.results.app-url)
+  tasks:
+    - name: init
+      taskRef:
+        name: init-gitea-worktree
+      params:
+        - name: repo-owner
+          value: $(params.repo-owner)
+        - name: repo-name
+          value: $(params.repo-name)
+        - name: revision
+          value: $(params.revision)
+        - name: base-revision
+          value: $(params.base-revision)
+      workspaces:
+        - name: source
+          workspace: source
+    - name: deploy
+      runAfter:
+        - init
+      taskRef:
+        name: deploy-generated-app
+      params:
+        - name: generated-namespace
+          value: $(params.generated-namespace)
+        - name: host-suffix
+          value: $(params.host-suffix)
+        - name: deploy-target
+          value: $(params.deploy-target)
+        - name: version
+          value: $(params.version)
+        - name: app-name
+          value: $(params.app-name)
+      workspaces:
+        - name: source
+          workspace: source
+    - name: tag-stable
+      runAfter:
+        - deploy
+      taskRef:
+        name: push-stable-git-tag
+      params:
+        - name: repo-owner
+          value: $(params.repo-owner)
+        - name: repo-name
+          value: $(params.repo-name)
+        - name: version
+          value: $(params.version)
+      workspaces:
+        - name: source
+          workspace: source
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: ai-code-update
+  namespace: ci
+  labels: {}
+spec:
+  params:
+  - default: admin/ai-preview-app.git
+    name: repo-path
+    type: string
+  - default: main
+    name: revision
+    type: string
+  - name: skill-type
+    type: string
+  - default: ''
+    name: model
+    type: string
+  - default: gemini-cli
+    name: interpreter
+    type: string
+  - name: user-prompt
+    type: string
+  tasks:
+  - name: clone
+    params:
+    - name: repo-path
+      value: $(params.repo-path)
+    - name: revision
+      value: $(params.revision)
+    taskRef:
+      kind: Task
+      name: clone-gitea-repo
+    workspaces:
+    - name: source
+      workspace: source
+  - name: generate-opencode
+    params:
+    - name: skill-type
+      value: $(params.skill-type)
+    - name: user-prompt
+      value: $(params.user-prompt)
+    - name: model
+      value: $(params.model)
+    runAfter:
+    - clone
+    taskRef:
+      kind: Task
+      name: run-opencode-skill
+    when:
+    - input: $(params.interpreter)
+      operator: in
+      values:
+      - opencode
+    workspaces:
+    - name: source
+      workspace: source
+  - name: generate-gemini-cli
+    params:
+    - name: skill-type
+      value: $(params.skill-type)
+    - name: user-prompt
+      value: $(params.user-prompt)
+    - name: model
+      value: $(params.model)
+    runAfter:
+    - clone
+    taskRef:
+      kind: Task
+      name: run-gemini-cli-skill
+    when:
+    - input: $(params.interpreter)
+      operator: in
+      values:
+      - gemini-cli
+    workspaces:
+    - name: source
+      workspace: source
+  - name: commit
+    params:
+    - name: repo-path
+      value: $(params.repo-path)
+    - name: revision
+      value: $(params.revision)
+    runAfter:
+    - generate-opencode
+    - generate-gemini-cli
+    taskRef:
+      kind: Task
+      name: commit-push-tag
+    workspaces:
+    - name: source
+      workspace: source
+  workspaces:
+  - name: source
+

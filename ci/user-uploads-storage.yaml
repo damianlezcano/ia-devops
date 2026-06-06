@@ -1,0 +1,62 @@
+# Shared storage for user uploads
+# Uses hostPath on the Minikube node (/data/user-uploads).
+# Two PVs point to the same host directory so both preview-app and ci can share files via RWX.
+#
+# Prerequisite: create the directory on the Minikube node
+#   minikube ssh "sudo mkdir -p /data/user-uploads && sudo chmod 777 /data/user-uploads"
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: user-uploads-preview-app
+spec:
+  capacity:
+    storage: 10Gi
+  accessModes:
+    - ReadWriteMany
+  persistentVolumeReclaimPolicy: Retain
+  hostPath:
+    path: /data/user-uploads
+    type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: user-uploads-ci
+spec:
+  capacity:
+    storage: 10Gi
+  accessModes:
+    - ReadWriteMany
+  persistentVolumeReclaimPolicy: Retain
+  hostPath:
+    path: /data/user-uploads
+    type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: user-uploads
+  namespace: preview-app
+spec:
+  storageClassName: ""
+  accessModes:
+    - ReadWriteMany
+  resources:
+    requests:
+      storage: 10Gi
+  volumeName: user-uploads-preview-app
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: user-uploads
+  namespace: ci
+spec:
+  storageClassName: ""
+  accessModes:
+    - ReadWriteMany
+  resources:
+    requests:
+      storage: 10Gi
+  volumeName: user-uploads-ci

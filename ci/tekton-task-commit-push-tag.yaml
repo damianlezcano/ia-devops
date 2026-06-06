@@ -1,0 +1,58 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  annotations:
+    kubectl.kubernetes.io/last-applied-configuration: '{"apiVersion":"tekton.dev/v1","kind":"Task","metadata":{"annotations":{},"name":"commit-push-tag","namespace":"ci"},"spec":{"params":[{"name":"repo-path","type":"string"},{"default":"main","name":"revision","type":"string"}],"results":[{"description":"Generated
+      git tag","name":"created-tag"}],"steps":[{"env":[{"name":"GITEA_USERNAME","valueFrom":{"secretKeyRef":{"key":"username","name":"gitea-basic-auth"}}},{"name":"GITEA_PASSWORD","valueFrom":{"secretKeyRef":{"key":"password","name":"gitea-basic-auth"}}},{"name":"GITEA_EMAIL","valueFrom":{"secretKeyRef":{"key":"email","name":"gitea-basic-auth"}}}],"image":"alpine/git:2.47.2","name":"commit","script":"#!/bin/sh\nset
+      -eu\ncd \"$(workspaces.source.path)\"\ngit config user.name \"$GITEA_USERNAME\"\ngit
+      config user.email \"$GITEA_EMAIL\"\ngit remote set-url origin \"http://${GITEA_USERNAME}:${GITEA_PASSWORD}@gitea-http.gitea.svc.cluster.local:3000/$(params.repo-path)\"\n\nif
+      [ -z \"$(git status --porcelain)\" ]; then\n  echo \"No source changes produced
+      by opencode\" \u003e\u00262\n  exit 1\nfi\n\ngit add -A\ngit commit -m \"Apply
+      AI-generated repository update\"\nTAG=\"v$(date +%Y.%m.%d-%H%M%S)\"\ngit tag
+      \"$TAG\"\ngit push origin \"$(params.revision)\"\ngit push origin \"$TAG\"\nprintf
+      ''%s'' \"$TAG\" \u003e \"$(results.created-tag.path)\"\n"}],"workspaces":[{"name":"source"}]}}
+
+      '
+  name: commit-push-tag
+spec:
+  params:
+  - name: repo-path
+    type: string
+  - default: main
+    name: revision
+    type: string
+  results:
+  - description: Generated git tag
+    name: created-tag
+    type: string
+  steps:
+  - computeResources: {}
+    env:
+    - name: GITEA_USERNAME
+      valueFrom:
+        secretKeyRef:
+          key: username
+          name: gitea-basic-auth
+    - name: GITEA_PASSWORD
+      valueFrom:
+        secretKeyRef:
+          key: password
+          name: gitea-basic-auth
+    - name: GITEA_EMAIL
+      valueFrom:
+        secretKeyRef:
+          key: email
+          name: gitea-basic-auth
+    image: alpine/git:2.47.2
+    name: commit
+    script: "#!/bin/sh\nset -eu\ncd \"$(workspaces.source.path)\"\ngit config user.name\
+      \ \"$GITEA_USERNAME\"\ngit config user.email \"$GITEA_EMAIL\"\ngit remote set-url\
+      \ origin \"http://${GITEA_USERNAME}:${GITEA_PASSWORD}@gitea-http.gitea.svc.cluster.local:3000/$(params.repo-path)\"\
+      \n\nif [ -z \"$(git status --porcelain)\" ]; then\n  echo \"No source changes\
+      \ produced by opencode\" >&2\n  exit 1\nfi\n\ngit add -A\ngit commit -m \"Apply\
+      \ AI-generated repository update\"\nTAG=\"v$(date +%Y.%m.%d-%H%M%S)\"\ngit tag\
+      \ \"$TAG\"\ngit push origin \"$(params.revision)\"\ngit push origin \"$TAG\"\
+      \nprintf '%s' \"$TAG\" > \"$(results.created-tag.path)\"\n"
+  workspaces:
+  - name: source
+

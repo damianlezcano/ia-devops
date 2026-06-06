@@ -1,0 +1,238 @@
+apiVersion: v1
+kind: Secret
+metadata:
+  name: keycloak-secrets
+  namespace: keycloak
+type: Opaque
+stringData:
+  postgres-password: keycloak123456
+  admin-password: admin123456
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: keycloak-postgres-data
+  namespace: keycloak
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 8Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres
+  namespace: keycloak
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          ports:
+            - containerPort: 5432
+          env:
+            - name: POSTGRES_DB
+              value: keycloak
+            - name: POSTGRES_USER
+              value: keycloak
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: keycloak-secrets
+                  key: postgres-password
+          volumeMounts:
+            - name: postgres-data
+              mountPath: /var/lib/postgresql/data
+      volumes:
+        - name: postgres-data
+          persistentVolumeClaim:
+            claimName: keycloak-postgres-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: keycloak
+spec:
+  selector:
+    app: postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keycloak
+  namespace: keycloak
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: keycloak
+  template:
+    metadata:
+      labels:
+        app: keycloak
+    spec:
+      containers:
+        - name: keycloak
+          image: quay.io/keycloak/keycloak:26.1
+          args:
+            - start-dev
+          ports:
+            - containerPort: 8080
+          env:
+            - name: KC_DB
+              value: postgres
+            - name: KC_DB_URL_HOST
+              value: postgres
+            - name: KC_DB_URL_DATABASE
+              value: keycloak
+            - name: KC_DB_USERNAME
+              value: keycloak
+            - name: KC_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: keycloak-secrets
+                  key: postgres-password
+            - name: KC_BOOTSTRAP_ADMIN_USERNAME
+              value: admin
+            - name: KC_BOOTSTRAP_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: keycloak-secrets
+                  key: admin-password
+            - name: KC_HTTP_ENABLED
+              value: "true"
+            - name: KC_PROXY_HEADERS
+              value: xforwarded
+            - name: KC_HOSTNAME_STRICT
+              value: "false"
+          readinessProbe:
+            httpGet:
+              path: /realms/master
+              port: 8080
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /realms/master
+              port: 8080
+            initialDelaySeconds: 120
+            periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak
+  namespace: keycloak
+spec:
+  selector:
+    app: keycloak
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: keycloak
+  namespace: keycloak
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 16k
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: keycloak.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: keycloak
+                port:
+                  number: 80
+---
+# Job de inicializacion: crea el cliente ai-admin-console y el usuario demian
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: keycloak-init-users
+  namespace: keycloak
+spec:
+  ttlSecondsAfterFinished: 300
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: init
+          image: alpine:3.20
+          command:
+            - sh
+            - -c
+            - |
+              apk add -q curl jq >/dev/null 2>&1
+              echo "Waiting for Keycloak..."
+              for i in $(seq 1 60); do
+                if curl -sf http://keycloak/realms/master >/dev/null 2>&1; then
+                  echo "Keycloak ready"
+                  break
+                fi
+                sleep 5
+              done
+              # Obtain admin token
+              TOKEN=$(curl -s -X POST "http://keycloak/realms/master/protocol/openid-connect/token" \
+                -d "client_id=admin-cli" -d "username=admin" -d "password=admin123456" -d "grant_type=password" | jq -r ".access_token")
+              if [ -z "$TOKEN" ] || [ "$TOKEN" = "null" ]; then
+                echo "Failed to get admin token"
+                exit 1
+              fi
+              # Create ai-admin-console client if missing
+              CID=$(curl -s -H "Authorization: Bearer $TOKEN" \
+                "http://keycloak/admin/realms/master/clients?clientId=ai-admin-console" | jq -r ".[0].id")
+              if [ "$CID" = "null" ] || [ -z "$CID" ]; then
+                echo "Creating ai-admin-console client"
+                curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+                  "http://keycloak/admin/realms/master/clients" \
+                  -d '{"clientId":"ai-admin-console","publicClient":true,"directAccessGrantsEnabled":true,"redirectUris":["*"],"webOrigins":["*"],"standardFlowEnabled":false,"implicitFlowEnabled":false,"serviceAccountsEnabled":false}'
+                echo ""
+              else
+                echo "Client ai-admin-console already exists"
+              fi
+              # Create users if missing
+              for USERNAME in demian ceci damian; do
+                PASSWORD="damian"
+                UID_U=$(curl -s -H "Authorization: Bearer $TOKEN" \
+                  "http://keycloak/admin/realms/master/users?username=${USERNAME}" | jq -r ".[0].id")
+                if [ "$UID_U" = "null" ] || [ -z "$UID_U" ]; then
+                  echo "Creating user ${USERNAME}"
+                  LOCATION=$(curl -s -i -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+                    "http://keycloak/admin/realms/master/users" \
+                    -d "{\"username\":\"${USERNAME}\",\"enabled\":true,\"firstName\":\"${USERNAME}\",\"email\":\"${USERNAME}@demo.local\"}" \
+                    | tr -d "\r" | grep -i "location:" | sed "s/.*\/users\///")
+                  UID_U=$(echo "$LOCATION" | tr -d " \r\n")
+                else
+                  echo "User ${USERNAME} already exists"
+                fi
+                if [ -n "$UID_U" ] && [ "$UID_U" != "null" ]; then
+                  echo "Setting password for ${USERNAME} ($UID_U)"
+                  curl -s -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+                    "http://keycloak/admin/realms/master/users/${UID_U}/reset-password" \
+                    -d "{\"type\":\"password\",\"value\":\"${PASSWORD}\",\"temporary\":false}"
+                fi
+              done
+              echo "Keycloak init complete"

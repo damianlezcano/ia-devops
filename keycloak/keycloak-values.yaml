@@ -1,0 +1,25 @@
+auth:
+  adminUser: admin
+  adminPassword: admin123456
+
+proxyHeaders: xforwarded
+httpEnabled: true
+hostnameStrict: false
+
+ingress:
+  enabled: true
+  ingressClassName: nginx
+  hostname: keycloak.local
+  pathType: Prefix
+  servicePort: http
+
+postgresql:
+  enabled: true
+  auth:
+    username: keycloak
+    password: keycloak123456
+    database: keycloak
+
+resourcesPreset: nano
+
+production: false

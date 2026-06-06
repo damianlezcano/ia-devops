@@ -1,0 +1,72 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  annotations:
+    kubectl.kubernetes.io/last-applied-configuration: '{"apiVersion":"tekton.dev/v1","kind":"Task","metadata":{"annotations":{},"name":"run-gemini-cli-skill","namespace":"ci"},"spec":{"params":[{"name":"skill-type","type":"string"},{"name":"user-prompt","type":"string"},{"default":"","name":"model","type":"string"}],"steps":[{"env":[{"name":"GEMINI_API_KEY","valueFrom":{"secretKeyRef":{"key":"api-key","name":"gemini-api-key","optional":true}}}],"image":"localhost:5000/opencode-runner-gemini-cli:1","imagePullPolicy":"IfNotPresent","name":"gemini","script":"#!/usr/bin/env
+      bash\nset -euo pipefail\nREPO_DIR=\"$(workspaces.source.path)\"\nexport HOME=/tmp/gemini-home\nmkdir
+      -p \"$HOME/.gemini\"\n\nif [ -z \"${GEMINI_API_KEY:-}\" ]; then\n  echo \"GEMINI_API_KEY
+      is required for gemini-cli\" \u003e\u00262\n  exit 1\nfi\n\nMODEL=\"$(params.model)\"\nUSER_PROMPT_FILE=/tmp/user-prompt.txt\nif
+      [ -z \"$MODEL\" ]; then\n  MODEL=\"gemini-2.5-flash\"\nfi\n\nSKILL_FILE=\"$REPO_DIR/skills/$(params.skill-type).md\"\nif
+      [ ! -f \"$SKILL_FILE\" ]; then\n  echo \"Skill not found: $SKILL_FILE\" \u003e\u00262\n  exit
+      1\nfi\n\ncat \u003e \"$USER_PROMPT_FILE\" \u003c\u003c''EOF''\n$(params.user-prompt)\nEOF\n\nPROMPT_FILE=/tmp/prompt.txt\n{\n  cat
+      \"$SKILL_FILE\"\n  printf ''\\n\\nModify the repository files directly to satisfy
+      this request:\\n''\n  cat \"$USER_PROMPT_FILE\"\n  printf ''\\n''\n  printf
+      ''\\nConstraints:\\n''\n  printf -- ''- Work only inside this repository.\\n''\n  printf
+      -- ''- Keep changes minimal and complete.\\n''\n  printf -- ''- Generate or
+      modify source files only; do not build container images or package artifacts
+      in this step.\\n''\n  printf -- ''- Do not add deploy-time commands that install
+      application dependencies at container startup.\\n''\n  printf -- ''- Update
+      files directly instead of returning patches or JSON.\\n''\n  printf -- ''- Finish
+      only after the working tree contains the required code changes.\\n''\n} \u003e
+      \"$PROMPT_FILE\"\n\ncd \"$REPO_DIR\"\nnpx -y @google/gemini-cli \\\n  --model
+      \"$MODEL\" \\\n  --prompt \"$(cat \"$PROMPT_FILE\")\" \\\n  --yolo\n\nif [ -z
+      \"$(git -C \"$REPO_DIR\" status --porcelain)\" ]; then\n  echo \"No source changes
+      produced by gemini-cli\" \u003e\u00262\n  exit 1\nfi\n"}],"workspaces":[{"name":"source"}]}}
+
+      '
+  name: run-gemini-cli-skill
+spec:
+  params:
+  - name: skill-type
+    type: string
+  - name: user-prompt
+    type: string
+  - default: ''
+    name: model
+    type: string
+  steps:
+  - computeResources: {}
+    env:
+    - name: GEMINI_API_KEY
+      valueFrom:
+        secretKeyRef:
+          key: api-key
+          name: gemini-api-key
+          optional: true
+    image: localhost:5000/opencode-runner-gemini-cli:1
+    imagePullPolicy: IfNotPresent
+    name: gemini
+    script: "#!/usr/bin/env bash\nset -euo pipefail\nREPO_DIR=\"$(workspaces.source.path)\"\
+      \nexport HOME=/tmp/gemini-home\nmkdir -p \"$HOME/.gemini\"\n\nif [ -z \"${GEMINI_API_KEY:-}\"\
+      \ ]; then\n  echo \"GEMINI_API_KEY is required for gemini-cli\" >&2\n  exit\
+      \ 1\nfi\n\nMODEL=\"$(params.model)\"\nUSER_PROMPT_FILE=/tmp/user-prompt.txt\n\
+      if [ -z \"$MODEL\" ]; then\n  MODEL=\"gemini-2.5-flash\"\nfi\n\nSKILL_FILE=\"\
+      $REPO_DIR/skills/$(params.skill-type).md\"\nif [ ! -f \"$SKILL_FILE\" ]; then\n\
+      \  echo \"Skill not found: $SKILL_FILE\" >&2\n  exit 1\nfi\n\ncat > \"$USER_PROMPT_FILE\"\
+      \ <<'EOF'\n$(params.user-prompt)\nEOF\n\nPROMPT_FILE=/tmp/prompt.txt\n{\n  cat\
+      \ \"$SKILL_FILE\"\n  printf '\\n\\nModify the repository files directly to satisfy\
+      \ this request:\\n'\n  cat \"$USER_PROMPT_FILE\"\n  printf '\\n'\n  printf '\\\
+      nConstraints:\\n'\n  printf -- '- Work only inside this repository.\\n'\n  printf\
+      \ -- '- Keep changes minimal and complete.\\n'\n  printf -- '- Generate or modify\
+      \ source files only; do not build container images or package artifacts in this\
+      \ step.\\n'\n  printf -- '- Do not add deploy-time commands that install application\
+      \ dependencies at container startup.\\n'\n  printf -- '- Update files directly\
+      \ instead of returning patches or JSON.\\n'\n  printf -- '- Finish only after\
+      \ the working tree contains the required code changes.\\n'\n} > \"$PROMPT_FILE\"\
+      \n\ncd \"$REPO_DIR\"\nnpx -y @google/gemini-cli \\\n  --model \"$MODEL\" \\\n\
+      \  --prompt \"$(cat \"$PROMPT_FILE\")\" \\\n  --yolo\n\nif [ -z \"$(git -C \"\
+      $REPO_DIR\" status --porcelain)\" ]; then\n  echo \"No source changes produced\
+      \ by gemini-cli\" >&2\n  exit 1\nfi\n"
+  workspaces:
+  - name: source
+

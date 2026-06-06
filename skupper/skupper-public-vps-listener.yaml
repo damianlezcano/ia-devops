@@ -1,0 +1,10 @@
+apiVersion: skupper.io/v2alpha1
+kind: Listener
+metadata:
+  name: local-ingress
+  namespace: public-vps
+spec:
+  host: 0.0.0.0
+  port: 8080
+  routingKey: local-ingress
+  type: tcp
